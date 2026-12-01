@@ -1,0 +1,73 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Fragment } from "react";
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from "@/components/ui/breadcrumb";
+
+interface DashboardBreadcrumbsProps {
+  labelOverrides?: Record<string, string>;
+}
+
+function formatSlug(slug: string, overrides?: Record<string, string>) {
+  if (overrides?.[slug]) return overrides[slug];
+  return slug
+    .split("-")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+export function DashboardBreadcrumbs({
+  labelOverrides = {
+    dashboard: "Dashboard",
+    leads: "Leads",
+    deals: "Deals Pipeline",
+    contacts: "Contacts",
+    reports: "Revenue Reports",
+    settings: "Settings",
+  },
+}: DashboardBreadcrumbsProps) {
+  const pathname = usePathname();
+  const segments = pathname.split("/").filter(Boolean);
+
+  if (segments.length === 0) return null;
+
+  return (
+    <Breadcrumb>
+      <BreadcrumbList>
+        {segments.map((segment, index) => {
+          const href = "/" + segments.slice(0, index + 1).join("/");
+          const isLast = index === segments.length - 1;
+          const label = formatSlug(segment, labelOverrides);
+
+          return (
+            <Fragment key={href}>
+              <BreadcrumbItem>
+                {isLast ? (
+                  <BreadcrumbPage className="text-sm font-semibold text-slate-200">
+                    {label}
+                  </BreadcrumbPage>
+                ) : (
+                  <BreadcrumbLink
+                    render={<Link href={href} />}
+                    className="text-sm text-slate-400 hover:text-slate-200 transition-colors"
+                  >
+                    {label}
+                  </BreadcrumbLink>
+                )}
+              </BreadcrumbItem>
+              {!isLast && <BreadcrumbSeparator className="text-slate-600" />}
+            </Fragment>
+          );
+        })}
+      </BreadcrumbList>
+    </Breadcrumb>
+  );
+}
