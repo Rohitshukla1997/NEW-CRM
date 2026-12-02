@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import type { DateRange } from "react-day-picker";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import {
   Phone,
   Building2,
   CheckCircle2,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -50,12 +51,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { DataTableColumnHeader } from "@/components/ui/data-table-column-header";
 import { DateRangeFilter } from "@/components/ui/DateRangeFilter";
 import { useDataTable } from "@/hooks/use-data-table";
-import {
-  INITIAL_CRM_LEADS,
-  queryCrmLeads,
-  type CrmLead,
-  type LeadStatus,
-} from "@/lib/crm-data";
+import type { CrmLead, LeadStatus } from "@/lib/crm-data";
 import { cn } from "@/lib/utils";
 
 const STATUS_BADGE_STYLES: Record<LeadStatus, string> = {
@@ -97,12 +93,13 @@ export function LeadsWorkspace({
   showKpis = true,
   storageKey = "novacrm-leads-table",
 }: LeadsWorkspaceProps) {
-  const [leads, setLeads] = useState<CrmLead[]>(INITIAL_CRM_LEADS);
+  const queryClient = useQueryClient();
   const [statusFilter, setStatusFilter] = useState<LeadStatus | "All">("All");
   const [dateRange, setDateRange] = useState<DateRange | undefined>();
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [selectedLead, setSelectedLead] = useState<CrmLead | null>(null);
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
 
   // New lead form state
   const [newName, setNewName] = useState("");
@@ -125,32 +122,51 @@ export function LeadsWorkspace({
   });
 
   const { data, isLoading } = useQuery({
-    queryKey: ["crm-leads", leads, apiParams, statusFilter, dateRange],
-    queryFn: () =>
-      queryCrmLeads(leads, {
-        ...apiParams,
+    queryKey: ["crm-leads", apiParams, statusFilter, dateRange],
+    queryFn: async () => {
+      const qs = new URLSearchParams({
+        page: String(apiParams.page),
+        limit: String(apiParams.limit),
+        search: apiParams.search,
         status: statusFilter,
-        dateRange,
-      }),
+        sort: apiParams.sort ?? "createdAt",
+        order: apiParams.order ?? "desc",
+      });
+      if (dateRange?.from) qs.set("from", dateRange.from.toISOString());
+      if (dateRange?.to) qs.set("to", dateRange.to.toISOString());
+
+      const res = await fetch(`/api/v1/crm/leads?${qs.toString()}`);
+      if (!res.ok) throw new Error("Failed to load leads");
+      const json = (await res.json()) as {
+        data: CrmLead[];
+        meta: {
+          totalCount: number;
+          statusCounts: Record<LeadStatus | "All", number>;
+          totalPipeline: number;
+          wonValue: number;
+          totalRecords: number;
+        };
+      };
+      return {
+        rows: json.data,
+        totalCount: json.meta.totalCount,
+        statusCounts: json.meta.statusCounts,
+        totalPipeline: json.meta.totalPipeline,
+        wonValue: json.meta.wonValue,
+        totalRecords: json.meta.totalRecords,
+      };
+    },
   });
 
   const kpiMetrics = useMemo(() => {
-    const totalPipeline = leads
-      .filter((l) => l.status !== "Lost")
-      .reduce((sum, l) => sum + l.value, 0);
-    const wonValue = leads
-      .filter((l) => l.status === "Won")
-      .reduce((sum, l) => sum + l.value, 0);
-    const activeCount = leads.filter(
-      (l) => l.status !== "Won" && l.status !== "Lost"
-    ).length;
+    const totalPipeline = data?.totalPipeline ?? 0;
+    const wonValue = data?.wonValue ?? 0;
+    const totalRecords = data?.totalRecords ?? 0;
+    const wonCount = data?.statusCounts?.Won ?? 0;
+    const lostCount = data?.statusCounts?.Lost ?? 0;
+    const activeCount = Math.max(0, totalRecords - wonCount - lostCount);
     const winRate =
-      leads.length > 0
-        ? Math.round(
-            (leads.filter((l) => l.status === "Won").length / leads.length) *
-              100
-          )
-        : 0;
+      totalRecords > 0 ? Math.round((wonCount / totalRecords) * 100) : 0;
 
     return [
       {
@@ -163,7 +179,7 @@ export function LeadsWorkspace({
       {
         label: "Active Leads",
         value: String(activeCount),
-        delta: `${leads.length} total records`,
+        delta: `${totalRecords} total records`,
         icon: Users,
         badgeClass: "bg-blue-50 text-[#2874f0]",
       },
@@ -182,7 +198,7 @@ export function LeadsWorkspace({
         badgeClass: "bg-amber-50 text-amber-600",
       },
     ];
-  }, [leads]);
+  }, [data]);
 
   const columns = useMemo<ColumnDef<CrmLead>[]>(
     () => [
@@ -276,47 +292,117 @@ export function LeadsWorkspace({
     []
   );
 
-  const handleCreateLead = (e: React.FormEvent) => {
+  const handleCreateLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newCompany.trim() || !newEmail.trim()) {
       toast.error("Please fill in name, company, and email.");
       return;
     }
 
-    const numericValue = Math.max(0, Number(newValue) || 0);
-    const created: CrmLead = {
-      id: `LD-${1043 + leads.length}`,
-      name: newName.trim(),
-      company: newCompany.trim(),
-      email: newEmail.trim(),
-      phone: "+1 (415) 555-0199",
-      value: numericValue,
-      status: newStatus,
-      owner: "Admin User",
-      source: "Manual Entry",
-      createdAt: new Date().toISOString().slice(0, 10),
-    };
+    const res = await fetch("/api/v1/crm/leads", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: newName.trim(),
+        company: newCompany.trim(),
+        email: newEmail.trim(),
+        value: Math.max(0, Number(newValue) || 0),
+        status: newStatus,
+        source: "Manual Entry",
+      }),
+    });
 
-    setLeads((prev) => [created, ...prev]);
+    const payload = (await res.json()) as {
+      deduplicated?: boolean;
+      error?: string;
+    };
+    if (!res.ok) {
+      toast.error(payload.error ?? "Failed to create lead");
+      return;
+    }
+
     setIsNewModalOpen(false);
     setNewName("");
     setNewCompany("");
     setNewEmail("");
     setNewValue("25000");
     setNewStatus("New");
-    toast.success(`Added ${created.name} to pipeline`);
+    if (payload.deduplicated) {
+      toast.info("Matched existing lead (deduplicated)");
+    } else {
+      toast.success("Added lead to MongoDB pipeline");
+    }
+    await queryClient.invalidateQueries({ queryKey: ["crm-leads"] });
   };
 
-  const handleStageUpdate = (leadId: string, nextStatus: LeadStatus) => {
-    setLeads((prev) =>
-      prev.map((item) =>
-        item.id === leadId ? { ...item, status: nextStatus } : item
-      )
-    );
+  const handleStageUpdate = async (leadId: string, nextStatus: LeadStatus) => {
+    const res = await fetch("/api/v1/crm/leads", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: leadId, status: nextStatus }),
+    });
+    if (!res.ok) {
+      toast.error("Failed to update stage");
+      return;
+    }
     setSelectedLead((prev) =>
       prev && prev.id === leadId ? { ...prev, status: nextStatus } : prev
     );
     toast.success(`Updated ${leadId} stage to ${nextStatus}`);
+    await queryClient.invalidateQueries({ queryKey: ["crm-leads"] });
+  };
+
+  const handleCsvUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setIsImporting(true);
+    try {
+      const text = await file.text();
+      const lines = text
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const startIdx = lines[0]?.toLowerCase().includes("email") ? 1 : 0;
+      const parsedLeads = lines.slice(startIdx).map((line) => {
+        const [name = "Unknown", company = "Imported", email = "", phone = "", value = "0"] =
+          line.split(",").map((c) => c.trim());
+        return {
+          name,
+          company,
+          email,
+          phone,
+          value: Number(value) || 0,
+          source: "CSV Import",
+        };
+      }).filter((l) => l.email.includes("@"));
+
+      if (parsedLeads.length === 0) {
+        toast.error("No valid CSV rows found (expected: name,company,email,phone,value)");
+        return;
+      }
+
+      const res = await fetch("/api/v1/crm/leads", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ leads: parsedLeads }),
+      });
+      const json = (await res.json()) as {
+        createdCount?: number;
+        deduplicatedCount?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        toast.error(json.error ?? "CSV import failed");
+        return;
+      }
+      toast.success(
+        `Imported ${json.createdCount ?? 0} leads (${json.deduplicatedCount ?? 0} deduplicated)`
+      );
+      await queryClient.invalidateQueries({ queryKey: ["crm-leads"] });
+    } finally {
+      setIsImporting(false);
+      e.target.value = "";
+    }
   };
 
   return (
@@ -330,8 +416,20 @@ export function LeadsWorkspace({
           <p className="text-sm text-slate-500">{subtitle}</p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <DateRangeFilter value={dateRange} onChange={setDateRange} />
+
+          <label className="inline-flex items-center h-9 px-3 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer">
+            <Upload className="mr-1.5 h-3.5 w-3.5" />
+            {isImporting ? "Importing..." : "Import CSV"}
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              onChange={handleCsvUpload}
+              disabled={isImporting}
+              className="sr-only"
+            />
+          </label>
 
           <Dialog open={isNewModalOpen} onOpenChange={setIsNewModalOpen}>
             <DialogTrigger

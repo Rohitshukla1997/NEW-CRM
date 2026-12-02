@@ -27,8 +27,8 @@ import {
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("admin@novacrm.io");
-  const [password, setPassword] = useState("demo1234");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
@@ -41,38 +41,42 @@ export default function LoginPage() {
     }
 
     setIsLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 450));
-
     try {
-      const displayName =
-        email
-          .split("@")[0]
-          .replace(/[._-]+/g, " ")
-          .replace(/\b\w/g, (c) => c.toUpperCase()) || "Admin User";
-
-      localStorage.setItem(
-        "crm_auth_user",
-        JSON.stringify({
-          name: displayName,
+      const res = await fetch("/api/v1/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           email: email.trim(),
-          role: "Sales Director",
+          password,
           rememberMe,
-        })
-      );
-    } catch {
-      // Ignore storage errors in restricted environments
-    }
+        }),
+      });
 
-    toast.success("Signed in successfully", {
-      description: "Redirecting to your CRM dashboard...",
-    });
-    router.push("/dashboard");
+      const data = (await res.json()) as {
+        user?: { name: string; roleTitle: string };
+        error?: string;
+      };
+
+      if (!res.ok || !data.user) {
+        toast.error(data.error ?? "Invalid email or password");
+        return;
+      }
+
+      toast.success(`Signed in as ${data.user.name}`, {
+        description: `${data.user.roleTitle} — loading workspace...`,
+      });
+      router.push("/dashboard");
+    } catch {
+      toast.error("Unable to reach authentication server");
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
     <div className="h-full overflow-y-auto bg-slate-50 flex flex-col lg:flex-row">
       {/* Left Brand Panel */}
-      <div className="hidden lg:flex lg:w-[46%] bg-[#1e2330] text-white p-10 flex-col justify-between relative overflow-hidden border-r border-[#2a3142]">
+      <div className="hidden lg:flex lg:w-[44%] bg-[#1e2330] text-white p-10 flex-col justify-between relative overflow-hidden border-r border-[#2a3142]">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -top-28 -right-28 h-80 w-80 rounded-full bg-[#2874f0]/20 blur-3xl"
@@ -97,21 +101,21 @@ export default function LoginPage() {
         >
           <div className="inline-flex items-center gap-2 rounded-full border border-slate-700 bg-slate-800/70 px-3 py-1 text-xs font-medium text-slate-300">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-            Enterprise Revenue Workspace
+            Multi-Role Enterprise Operating System
           </div>
           <h1 className="text-3xl font-bold tracking-tight text-white leading-tight">
-            Close deals faster with unified pipeline intelligence.
+            Unified ERP, CRM, HRMS &amp; Executive Intelligence.
           </h1>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Manage leads, contacts, deals, and revenue analytics from one
-            streamlined command center built for high-velocity sales teams.
+            Role-scoped access from Super Admin and CEO down through C-Suite,
+            Department Heads, Managers, and Field Staff.
           </p>
 
           <div className="grid grid-cols-3 gap-3 pt-2">
             {[
-              { label: "Active Deals", value: "\$1.42M" },
-              { label: "Win Rate", value: "34.8%" },
-              { label: "Response SLA", value: "< 12m" },
+              { label: "Departments", value: "12" },
+              { label: "Modules", value: "24" },
+              { label: "Auth", value: "MongoDB" },
             ].map((stat) => (
               <div
                 key={stat.label}
@@ -127,7 +131,7 @@ export default function LoginPage() {
         </motion.div>
 
         <p className="relative z-10 text-xs text-slate-500">
-          NovaCRM Workspace &middot; Next.js + Shadcn UI Template
+          NovaCRM Enterprise &middot; emp_core + emp_telemetry
         </p>
       </div>
 
@@ -137,9 +141,8 @@ export default function LoginPage() {
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3 }}
-          className="w-full max-w-md space-y-6"
+          className="w-full max-w-md space-y-5"
         >
-          {/* Mobile Brand Header */}
           <div className="flex lg:hidden items-center justify-center gap-2.5">
             <div className="h-[30px] w-[30px] rounded-lg bg-[#1e2330] flex items-center justify-center">
               <Sparkles className="h-4 w-4 text-white" />
@@ -152,10 +155,10 @@ export default function LoginPage() {
           <Card className="bg-white border-slate-200/80 shadow-2xs rounded-xl">
             <CardHeader className="space-y-1 pb-4">
               <CardTitle className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-                Sign in to your account
+                Sign in to your workspace
               </CardTitle>
               <CardDescription className="text-sm text-slate-500">
-                Enter your credentials to access the CRM dashboard.
+                Authenticate with your role or department staff credentials.
               </CardDescription>
             </CardHeader>
 
@@ -166,21 +169,21 @@ export default function LoginPage() {
                     htmlFor="email"
                     className="text-xs font-semibold text-slate-700"
                   >
-                    Work Email
+                    Work Email or Username
                   </Label>
                   <div className="relative">
                     <Mail className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                     <Input
                       id="email"
                       name="email"
-                      type="email"
+                      type="text"
                       autoComplete="username"
                       spellCheck={false}
                       enterKeyHint="next"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="name@company.com"
+                      placeholder="name@novacrm.io or superadmin"
                       className="pl-9 h-10 bg-white border-slate-200"
                     />
                   </div>
@@ -194,18 +197,6 @@ export default function LoginPage() {
                     >
                       Password
                     </Label>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        toast.info("Password reset", {
-                          description:
-                            "Demo mode is active — use any email and password to sign in.",
-                        })
-                      }
-                      className="text-xs font-medium text-[#2874f0] hover:underline"
-                    >
-                      Forgot password?
-                    </button>
                   </div>
                   <div className="relative">
                     <Lock className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -239,22 +230,20 @@ export default function LoginPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between pt-1">
-                  <div className="flex items-center gap-2">
-                    <Checkbox
-                      id="remember"
-                      checked={rememberMe}
-                      onCheckedChange={(checked) =>
-                        setRememberMe(checked === true)
-                      }
-                    />
-                    <Label
-                      htmlFor="remember"
-                      className="text-xs font-medium text-slate-600 cursor-pointer"
-                    >
-                      Keep me signed in
-                    </Label>
-                  </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <Checkbox
+                    id="remember"
+                    checked={rememberMe}
+                    onCheckedChange={(checked) =>
+                      setRememberMe(checked === true)
+                    }
+                  />
+                  <Label
+                    htmlFor="remember"
+                    className="text-xs font-medium text-slate-600 cursor-pointer"
+                  >
+                    Keep me signed in
+                  </Label>
                 </div>
 
                 <Button
@@ -272,26 +261,6 @@ export default function LoginPage() {
                   )}
                 </Button>
               </form>
-
-              <div className="mt-5 rounded-lg border border-slate-200/80 bg-slate-50 p-3 text-xs text-slate-600 flex items-center justify-between gap-2">
-                <span>
-                  Demo access:{" "}
-                  <span className="font-mono font-medium text-slate-800">
-                    admin@novacrm.io
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail("admin@novacrm.io");
-                    setPassword("demo1234");
-                    toast.success("Demo credentials filled");
-                  }}
-                  className="font-semibold text-[#2874f0] hover:underline shrink-0"
-                >
-                  Autofill
-                </button>
-              </div>
             </CardContent>
           </Card>
         </motion.div>

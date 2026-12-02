@@ -1,16 +1,12 @@
 "use client";
 
-import { useMemo } from "react";
+import { Suspense, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { DataTable } from "@/components/ui/data-table";
 import { DataTableColumnHeader } from "@/components/ui/data-table-column-header";
 import { useDataTable } from "@/hooks/use-data-table";
-import {
-  INITIAL_CRM_LEADS,
-  queryCrmLeads,
-  type CrmLead,
-} from "@/lib/crm-data";
+import type { CrmLead } from "@/lib/crm-data";
 
 export default function ContactsPage() {
   const {
@@ -28,7 +24,22 @@ export default function ContactsPage() {
 
   const { data, isLoading } = useQuery({
     queryKey: ["crm-contacts", apiParams],
-    queryFn: () => queryCrmLeads(INITIAL_CRM_LEADS, apiParams),
+    queryFn: async () => {
+      const qs = new URLSearchParams({
+        page: String(apiParams.page),
+        limit: String(apiParams.limit),
+        search: apiParams.search,
+        sort: apiParams.sort ?? "createdAt",
+        order: apiParams.order ?? "desc",
+      });
+      const res = await fetch(`/api/v1/crm/leads?${qs.toString()}`);
+      if (!res.ok) throw new Error("Failed to load contacts");
+      const json = (await res.json()) as {
+        data: CrmLead[];
+        meta: { totalCount: number };
+      };
+      return { rows: json.data, totalCount: json.meta.totalCount };
+    },
   });
 
   const columns = useMemo<ColumnDef<CrmLead>[]>(
@@ -86,20 +97,26 @@ export default function ContactsPage() {
         </p>
       </div>
 
-      <DataTable
-        columns={columns}
-        data={data?.rows ?? []}
-        totalCount={data?.totalCount ?? 0}
-        pagination={pagination}
-        onPaginationChange={setPagination}
-        sorting={sorting}
-        onSortingChange={setSorting}
-        search={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Search contacts..."
-        isLoading={isLoading}
-        ariaLabel="Contacts directory table"
-      />
+      <Suspense
+        fallback={
+          <div className="p-4 text-sm text-slate-500">Loading contacts...</div>
+        }
+      >
+        <DataTable
+          columns={columns}
+          data={data?.rows ?? []}
+          totalCount={data?.totalCount ?? 0}
+          pagination={pagination}
+          onPaginationChange={setPagination}
+          sorting={sorting}
+          onSortingChange={setSorting}
+          search={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Search contacts..."
+          isLoading={isLoading}
+          ariaLabel="Contacts directory table"
+        />
+      </Suspense>
     </div>
   );
 }

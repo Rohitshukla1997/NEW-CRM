@@ -7,6 +7,7 @@ import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -34,24 +35,30 @@ export function DataTableViewOptions<TData>({
         Columns
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-[165px]">
-        <DropdownMenuLabel className="text-xs">Toggle columns</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {table
-          .getAllColumns()
-          .filter(
-            (column) =>
-              typeof column.accessorFn !== "undefined" && column.getCanHide()
-          )
-          .map((column) => (
-            <DropdownMenuCheckboxItem
-              key={column.id}
-              className="capitalize text-xs"
-              checked={column.getIsVisible()}
-              onCheckedChange={(value) => column.toggleVisibility(Boolean(value))}
-            >
-              {column.id.replace(/([A-Z])/g, " $1").trim()}
-            </DropdownMenuCheckboxItem>
-          ))}
+        <DropdownMenuGroup>
+          <DropdownMenuLabel className="text-xs">
+            Toggle columns
+          </DropdownMenuLabel>
+          <DropdownMenuSeparator />
+          {table
+            .getAllColumns()
+            .filter(
+              (column) =>
+                typeof column.accessorFn !== "undefined" && column.getCanHide()
+            )
+            .map((column) => (
+              <DropdownMenuCheckboxItem
+                key={column.id}
+                className="capitalize text-xs"
+                checked={column.getIsVisible()}
+                onCheckedChange={(value) =>
+                  column.toggleVisibility(Boolean(value))
+                }
+              >
+                {column.id.replace(/([A-Z])/g, " $1").trim()}
+              </DropdownMenuCheckboxItem>
+            ))}
+        </DropdownMenuGroup>
       </DropdownMenuContent>
     </DropdownMenu>
   );
