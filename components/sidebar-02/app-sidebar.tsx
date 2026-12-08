@@ -28,6 +28,7 @@ import {
   Crown,
   UserCog,
   UsersRound,
+  Layers,
 } from "lucide-react";
 import {
   Sidebar,
@@ -49,34 +50,48 @@ const allCrmRoutes: Route[] = [
     link: "/dashboard",
   },
   {
-    id: "executives",
-    title: "Director Setup",
-    icon: <Crown className="h-4 w-4" />,
+    id: "master_setup",
+    title: "Master Setup",
+    icon: <Layers className="h-4 w-4" />,
     link: "/dashboard/superadmin/executives",
-  },
-  {
-    id: "admin_setup",
-    title: "Admin Setup",
-    icon: <UserCog className="h-4 w-4" />,
-    link: "/dashboard/admin-setup",
-  },
-  {
-    id: "managers",
-    title: "Manager Setup",
-    icon: <UserCheck className="h-4 w-4" />,
-    link: "/dashboard/managers",
-  },
-  {
-    id: "members",
-    title: "Member Management",
-    icon: <UsersRound className="h-4 w-4" />,
-    link: "/dashboard/members",
-  },
-  {
-    id: "org",
-    title: "Org Structure",
-    icon: <Building2 className="h-4 w-4" />,
-    link: "/dashboard/org",
+    subs: [
+      {
+        id: "executives",
+        title: "Director Setup",
+        icon: <Crown className="h-3.5 w-3.5" />,
+        link: "/dashboard/superadmin/executives",
+      },
+      {
+        id: "admin_setup",
+        title: "Admin Setup",
+        icon: <UserCog className="h-3.5 w-3.5" />,
+        link: "/dashboard/admin-setup",
+      },
+      {
+        id: "managers",
+        title: "Manager Setup",
+        icon: <UserCheck className="h-3.5 w-3.5" />,
+        link: "/dashboard/managers",
+      },
+      {
+        id: "members",
+        title: "Member Management",
+        icon: <UsersRound className="h-3.5 w-3.5" />,
+        link: "/dashboard/members",
+      },
+      {
+        id: "org",
+        title: "Org Structure",
+        icon: <Building2 className="h-3.5 w-3.5" />,
+        link: "/dashboard/org",
+      },
+      {
+        id: "audit",
+        title: "Audit Logs",
+        icon: <FileSearch className="h-4 w-4" />,
+        link: "/dashboard/audit",
+      },
+    ],
   },
   {
     id: "policies",
@@ -84,12 +99,7 @@ const allCrmRoutes: Route[] = [
     icon: <ShieldCheck className="h-4 w-4" />,
     link: "/dashboard/policies",
   },
-  {
-    id: "audit",
-    title: "Audit Logs",
-    icon: <FileSearch className="h-4 w-4" />,
-    link: "/dashboard/audit",
-  },
+
   {
     id: "leads",
     title: "Leads & Pipeline",
@@ -199,16 +209,29 @@ export function DashboardSidebar({ user }: { user?: SessionUser | null }) {
   const isSuperAdmin =
     user?.tier === "SUPERADMIN" || user?.roleCode === "SUPERADMIN";
 
+  const canAccessRouteId = (routeId: string) => {
+    if (!user) return true;
+    if (routeId === "overview") return true;
+    if (routeId === "managers" && (user.hierarchyLevel ?? 7) <= 4) return true;
+    if (routeId === "members" && (user.hierarchyLevel ?? 7) <= 6) return true;
+    return user.allowedModules?.includes(routeId) ?? false;
+  };
+
   const visibleRoutes = isSuperAdmin
     ? allCrmRoutes
     : user?.allowedModules?.length
-      ? allCrmRoutes.filter(
-          (route) =>
-            route.id === "overview" ||
-            (route.id === "managers" && (user.hierarchyLevel ?? 7) <= 4) ||
-            (route.id === "members" && (user.hierarchyLevel ?? 7) <= 6) ||
-            user.allowedModules.includes(route.id)
-        )
+      ? allCrmRoutes
+          .map((route) => {
+            if (route.id === "master_setup" && route.subs) {
+              const filteredSubs = route.subs.filter(
+                (sub) => sub.id && canAccessRouteId(sub.id),
+              );
+              if (filteredSubs.length === 0) return null;
+              return { ...route, subs: filteredSubs };
+            }
+            return canAccessRouteId(route.id) ? route : null;
+          })
+          .filter((r): r is Route => r !== null)
       : allCrmRoutes;
 
   return (

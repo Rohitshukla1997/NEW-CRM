@@ -21,15 +21,19 @@ import {
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 
+export interface RouteSub {
+  id?: string;
+  title: string;
+  icon?: ReactNode;
+  link: string;
+}
+
 export interface Route {
   id: string;
   title: string;
   icon?: ReactNode;
   link: string;
-  subs?: {
-    title: string;
-    link: string;
-  }[];
+  subs?: RouteSub[];
 }
 
 export function DashboardNavigation({ routes }: { routes: Route[] }) {
@@ -57,7 +61,10 @@ export function DashboardNavigation({ routes }: { routes: Route[] }) {
         {routes.map((route) => {
           const hasSubs = Boolean(route.subs && route.subs.length > 0);
           const isSubActive = Boolean(
-            route.subs?.some((sub) => pathname === sub.link)
+            route.subs?.some(
+              (sub) =>
+                pathname === sub.link || pathname.startsWith(`${sub.link}/`)
+            )
           );
           const isActive =
             route.link === "/dashboard"
@@ -102,20 +109,25 @@ export function DashboardNavigation({ routes }: { routes: Route[] }) {
                   <CollapsibleContent>
                     <SidebarMenuSub className="border-slate-700/80 ml-4 mt-1 space-y-0.5">
                       {route.subs?.map((sub) => {
-                        const subActive = pathname === sub.link;
+                        const subActive =
+                          pathname === sub.link ||
+                          pathname.startsWith(`${sub.link}/`);
                         return (
                           <SidebarMenuSubItem key={sub.link}>
                             <SidebarMenuSubButton
                               render={<Link href={sub.link} />}
                               isActive={subActive}
                               className={cn(
-                                "rounded-lg px-3 py-2 text-xs font-medium transition-colors",
+                                "rounded-lg px-3 py-2 text-xs font-medium transition-colors gap-2",
                                 subActive
                                   ? "bg-sidebar-muted text-white hover:bg-sidebar-muted hover:text-white"
                                   : "text-slate-400 hover:bg-sidebar-muted hover:text-white"
                               )}
                             >
-                              {sub.title}
+                              {sub.icon && (
+                                <span className="shrink-0">{sub.icon}</span>
+                              )}
+                              <span className="truncate">{sub.title}</span>
                             </SidebarMenuSubButton>
                           </SidebarMenuSubItem>
                         );

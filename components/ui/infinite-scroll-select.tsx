@@ -57,10 +57,12 @@ export function InfiniteScrollSelect({
   const listRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const onSearchChangeRef = useRef(onSearchChange);
+  onSearchChangeRef.current = onSearchChange;
 
   useEffect(() => {
-    onSearchChange(debouncedSearch);
-  }, [debouncedSearch, onSearchChange]);
+    onSearchChangeRef.current(debouncedSearch);
+  }, [debouncedSearch]);
 
   useEffect(() => {
     const sentinel = sentinelRef.current;
