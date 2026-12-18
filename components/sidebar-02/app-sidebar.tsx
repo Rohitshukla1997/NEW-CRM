@@ -29,6 +29,7 @@ import {
   UserCog,
   UsersRound,
   Layers,
+  Headset,
 } from "lucide-react";
 import {
   Sidebar,
@@ -108,16 +109,21 @@ const allCrmRoutes: Route[] = [
     ],
   },
   {
-    id: "contacts",
-    title: "Contacts",
-    icon: <Users className="h-4 w-4" />,
-    link: "/dashboard/contacts",
-  },
-  {
     id: "deals",
     title: "Accounts & Deals",
     icon: <Briefcase className="h-4 w-4" />,
-    link: "/dashboard/deals",
+    link: "/dashboard/deals/accounting",
+    subs: [
+      { id: "erp_accounting", title: "Accounting & GL", link: "/dashboard/deals/accounting" },
+      { id: "erp_buying", title: "Buying (Procurement)", link: "/dashboard/deals/buying" },
+      { id: "erp_selling", title: "Selling (Sales)", link: "/dashboard/deals/selling" },
+      { id: "erp_stock", title: "Stock (Inventory)", link: "/dashboard/deals/stock" },
+      { id: "erp_manufacturing", title: "Manufacturing", link: "/dashboard/deals/manufacturing" },
+      { id: "erp_pos", title: "Point of Sale (POS)", link: "/dashboard/deals/pos" },
+      { id: "erp_projects", title: "Projects & Timesheets", link: "/dashboard/deals/projects" },
+      { id: "erp_assets", title: "Assets & Depreciation", link: "/dashboard/deals/assets" },
+      { id: "erp_quality", title: "Quality Management", link: "/dashboard/deals/quality" },
+    ],
   },
   {
     id: "tasks",
@@ -153,60 +159,6 @@ const allCrmRoutes: Route[] = [
     ],
   },
   {
-    id: "billing",
-    title: "GST Billing",
-    icon: <Receipt className="h-4 w-4" />,
-    link: "/dashboard/billing",
-  },
-  {
-    id: "support",
-    title: "Installations & Support",
-    icon: <Wrench className="h-4 w-4" />,
-    link: "/dashboard/support",
-  },
-  {
-    id: "procurement",
-    title: "Procurement & Expenses",
-    icon: <Truck className="h-4 w-4" />,
-    link: "/dashboard/procurement",
-  },
-  {
-    id: "finance",
-    title: "General Ledger",
-    icon: <BookOpen className="h-4 w-4" />,
-    link: "/dashboard/finance",
-  },
-  {
-    id: "telemetry",
-    title: "GPS Telemetry & SaaS",
-    icon: <Radio className="h-4 w-4" />,
-    link: "/dashboard/telemetry",
-  },
-  {
-    id: "engineering",
-    title: "Engineering & GitHub",
-    icon: <Code2 className="h-4 w-4" />,
-    link: "/dashboard/engineering",
-  },
-  {
-    id: "legal",
-    title: "Legal & Workflows",
-    icon: <Scale className="h-4 w-4" />,
-    link: "/dashboard/legal",
-  },
-  {
-    id: "portal",
-    title: "External Portal",
-    icon: <Globe className="h-4 w-4" />,
-    link: "/dashboard/portal",
-  },
-  {
-    id: "reports",
-    title: "Revenue Reports",
-    icon: <BarChart3 className="h-4 w-4" />,
-    link: "/dashboard/reports",
-  },
-  {
     id: "hrms_v2",
     title: "HRMS V2",
     icon: <Layers className="h-4 w-4" />,
@@ -225,6 +177,21 @@ const allCrmRoutes: Route[] = [
       { title: "Payroll Tracker V2", link: "/dashboard/hrms/payroll" },
       { title: "Payslips", link: "/dashboard/hrms/payroll/payslips" },
       { title: "HR Analytics", link: "/dashboard/hrms/analytics" },
+    ],
+  },
+  {
+    id: "helpdesk",
+    title: "Helpdesk",
+    icon: <Headset className="h-4 w-4" />,
+    link: "/dashboard/helpdesk",
+    subs: [
+      { id: "hd_tickets", title: "Ticket Management", link: "/dashboard/helpdesk" },
+      { id: "hd_sla", title: "SLA & Escalations", link: "/dashboard/helpdesk/sla" },
+      { id: "hd_rules", title: "Assignment Rules", link: "/dashboard/helpdesk/assignment-rules" },
+      { id: "hd_customers", title: "Customer Management", link: "/dashboard/helpdesk/customers" },
+      { id: "hd_self_service", title: "Customer Self-Service", link: "/dashboard/helpdesk/self-service" },
+      { id: "hd_customization", title: "Customization & Controls", link: "/dashboard/helpdesk/customization" },
+      { id: "hd_insights", title: "Insights & Reporting", link: "/dashboard/helpdesk/insights" },
     ],
   },
   {
@@ -249,6 +216,8 @@ export function DashboardSidebar({ user }: { user?: SessionUser | null }) {
     if (routeId === "tasks") return true;
     if (routeId === "leads") return true;
     if (routeId === "orders") return true;
+    if (routeId === "helpdesk") return true;
+    if (routeId === "deals") return true;
     if (routeId === "managers" && (user.hierarchyLevel ?? 7) <= 4) return true;
     if (routeId === "members" && (user.hierarchyLevel ?? 7) <= 6) return true;
     return user.allowedModules?.includes(routeId) ?? false;

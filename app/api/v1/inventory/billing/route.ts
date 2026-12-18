@@ -10,6 +10,7 @@ import {
   getSalesReturnModel,
   getStockMovementModel,
 } from "@/models/InventorySuite";
+import { getUserModel } from "@/models/User";
 import { guardApiRoute } from "@/lib/auth/policy";
 import {
   buildInventoryScopeFilter,
@@ -93,7 +94,7 @@ export async function GET(req: NextRequest) {
   }
 
   const Delivery = getProductDeliveryModel(conn);
-  const [rows, total, statsAgg, products, clients] = await Promise.all([
+  const [rows, total, statsAgg, products, clients, deptHeads] = await Promise.all([
     Delivery.find(filter)
       .sort({ createdAt: -1 })
       .skip((page - 1) * limit)
@@ -128,6 +129,11 @@ export async function GET(req: NextRequest) {
       .sort({ clientName: 1 })
       .limit(50)
       .lean(),
+    getUserModel(conn)
+      .find({ tenantId: guard.user.tenantId, hierarchyLevel: 4, isActive: true })
+      .select("_id name department orgUnitId orgUnitName")
+      .sort({ name: 1 })
+      .lean(),
   ]);
 
   return NextResponse.json({
@@ -141,8 +147,16 @@ export async function GET(req: NextRequest) {
     },
     products,
     clients,
+    departmentHeads: deptHeads.map((d) => ({
+      id: String(d._id),
+      name: d.name,
+      department: d.department,
+      orgUnitId: d.orgUnitId ? String(d.orgUnitId) : "",
+      orgUnitName: d.orgUnitName ?? "",
+    })),
     actorId: guard.user.id,
     actorLevel: guard.user.hierarchyLevel ?? 7,
+    actorDepartment: guard.user.department || "SALES",
   });
 }
 
@@ -586,13 +600,27 @@ export async function POST(req: NextRequest) {
       ? new Types.ObjectId(body.clientId)
       : null;
 
+  let resolvedOrgUnitId =
+    guard.user.orgUnitId && Types.ObjectId.isValid(guard.user.orgUnitId)
+      ? new Types.ObjectId(guard.user.orgUnitId)
+      : null;
+  let resolvedDepartment = String(body.department || guard.user.department || "SALES");
+
+  if (body.departmentHeadId && Types.ObjectId.isValid(body.departmentHeadId)) {
+    const head = await getUserModel(conn)
+      .findOne({ _id: body.departmentHeadId, tenantId: guard.user.tenantId })
+      .select("orgUnitId department")
+      .lean();
+    if (head) {
+      resolvedOrgUnitId = head.orgUnitId ?? resolvedOrgUnitId;
+      resolvedDepartment = head.department || resolvedDepartment;
+    }
+  }
+
   const created = await Delivery.create({
     tenantId: guard.user.tenantId,
-    orgUnitId:
-      guard.user.orgUnitId && Types.ObjectId.isValid(guard.user.orgUnitId)
-        ? new Types.ObjectId(guard.user.orgUnitId)
-        : null,
-    department: guard.user.department || "SALES",
+    orgUnitId: resolvedOrgUnitId,
+    department: resolvedDepartment,
     createdById: guard.user.id,
     createdByName: guard.user.name,
     invoiceNumber,

@@ -104,8 +104,17 @@ interface ClientOption {
   clientGSTIN: string;
 }
 
+interface DeptHeadOption {
+  id: string;
+  name: string;
+  department: string;
+  orgUnitId: string;
+  orgUnitName: string;
+}
+
 interface DraftRow {
   productId: string;
+  productName: string;
   quantity: number;
   unitPrice: number;
   cgst: number;
@@ -129,24 +138,28 @@ export default function ProductBillingPage() {
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
 
-  // Create Bill Modal
+  // Create Bill Modal (POS Billing Counter layout)
   const [createOpen, setCreateOpen] = useState(false);
+  const [counterTab, setCounterTab] = useState<"scanner" | "select">("scanner");
+  const [clientInputMethod, setClientInputMethod] = useState<"manual" | "existing">("manual");
+  const [selectedDeptHeadId, setSelectedDeptHeadId] = useState("");
+  const [deptSearch, setDeptSearch] = useState("");
   const [selectedClientId, setSelectedClientId] = useState("");
   const [clientName, setClientName] = useState("");
   const [clientPhone, setClientPhone] = useState("");
   const [clientEmail, setClientEmail] = useState("");
   const [deliveryAddress, setDeliveryAddress] = useState("");
+  const [orderDate, setOrderDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [clientGSTIN, setClientGSTIN] = useState("");
+  const [clientGSTName, setClientGSTName] = useState("");
   const [barcodeInput, setBarcodeInput] = useState("");
-  const [billRows, setBillRows] = useState<DraftRow[]>([
-    { productId: "", quantity: 1, unitPrice: 0, cgst: 9, sgst: 9, igst: 0 },
-  ]);
-  const [installationCharges, setInstallationCharges] = useState("0");
-  const [deliveryCharges, setDeliveryCharges] = useState("0");
+  const [pickerProductId, setPickerProductId] = useState("");
+  const [billRows, setBillRows] = useState<DraftRow[]>([]);
+  const [orderPlatform, setOrderPlatform] = useState<"Offline" | "Online" | "Shopify">("Offline");
   const [discountType, setDiscountType] = useState<"fixed" | "percentage">("fixed");
   const [discountVal, setDiscountVal] = useState("0");
   const [modeOfPayment, setModeOfPayment] = useState("UPI");
-  const [paidStatusChoice, setPaidStatusChoice] = useState<"Paid" | "Partial" | "Pending">("Paid");
+  const [paidStatusChoice, setPaidStatusChoice] = useState<"Paid" | "Partial" | "Pending">("Pending");
   const [paidAmountInput, setPaidAmountInput] = useState("0");
   const [saving, setSaving] = useState(false);
 
@@ -190,7 +203,10 @@ export default function ProductBillingPage() {
     };
     products: ProductOption[];
     clients: ClientOption[];
+    departmentHeads: DeptHeadOption[];
     actorId: string;
+    actorLevel: number;
+    actorDepartment: string;
   }>({
     queryKey: ["inv-billing", apiParams, paymentFilter, deliveryFilter, fromDate, toDate],
     queryFn: async () => {
@@ -265,6 +281,9 @@ export default function ProductBillingPage() {
     totalPending: 0,
   };
   const actorId = billingData?.actorId ?? "";
+  const actorLevel = billingData?.actorLevel ?? 7;
+  const actorDepartment = billingData?.actorDepartment ?? "SALES";
+  const departmentHeads = billingData?.departmentHeads ?? [];
 
   const products = useMemo(() => {
     const pages = infiniteProducts?.pages.flatMap((p) => p.data) ?? [];
@@ -286,16 +305,42 @@ export default function ProductBillingPage() {
       base += lineBase;
       gst += (lineBase * gstPct) / 100;
     }
-    const inst = Math.max(0, Number(installationCharges) || 0);
-    const deliv = Math.max(0, Number(deliveryCharges) || 0);
     const rawDisc = Math.max(0, Number(discountVal) || 0);
     const disc =
       discountType === "percentage"
         ? Math.min(base + gst, ((base + gst) * Math.min(100, rawDisc)) / 100)
         : rawDisc;
-    const netTotal = Math.max(0, base + gst + inst + deliv - disc);
-    return { base, gst, disc, netTotal };
-  }, [billRows, installationCharges, deliveryCharges, discountType, discountVal]);
+    const subtotal = base + gst;
+    const netTotal = Math.max(0, subtotal - disc);
+    const paid =
+      paidStatusChoice === "Paid"
+        ? netTotal
+        : paidStatusChoice === "Pending"
+          ? Number(paidAmountInput) || 0
+          : Math.min(netTotal, Math.max(0, Number(paidAmountInput) || 0));
+    const remaining = Math.max(0, netTotal - paid);
+    const pctPaid = netTotal > 0 ? Math.min(100, (paid / netTotal) * 100) : 0;
+    return { base, gst, subtotal, disc, netTotal, paid, remaining, pctPaid };
+  }, [billRows, discountType, discountVal, paidStatusChoice, paidAmountInput]);
+
+  const addProductToCart = (p: ProductOption) => {
+    if (billRows.some((r) => r.productId === p._id)) {
+      toast.error("Product already added in bill");
+      return;
+    }
+    setBillRows((prev) => [
+      ...prev,
+      {
+        productId: p._id,
+        productName: p.productName,
+        quantity: 1,
+        unitPrice: p.sellingPrice,
+        cgst: (p.gstPercent || 18) / 2,
+        sgst: (p.gstPercent || 18) / 2,
+        igst: 0,
+      },
+    ]);
+  };
 
   const handleBarcodeLookup = async () => {
     if (!barcodeInput.trim()) return;
@@ -308,68 +353,46 @@ export default function ProductBillingPage() {
       return;
     }
     const p: ProductOption = json.data;
-    if (billRows.some((r) => r.productId === p._id)) {
-      toast.error("Product already added in bill");
-      return;
-    }
-    setBillRows((prev) => {
-      const emptyIdx = prev.findIndex((r) => !r.productId);
-      const newRow: DraftRow = {
-        productId: p._id,
-        quantity: 1,
-        unitPrice: p.sellingPrice,
-        cgst: (p.gstPercent || 18) / 2,
-        sgst: (p.gstPercent || 18) / 2,
-        igst: 0,
-      };
-      if (emptyIdx >= 0) {
-        const copy = [...prev];
-        copy[emptyIdx] = newRow;
-        return copy;
-      }
-      return [...prev, newRow];
-    });
+    addProductToCart(p);
     setBarcodeInput("");
     toast.success(`Added ${p.productName}`);
   };
 
-  const handleCreateBill = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitBillOrder = async (printAfter: boolean) => {
+    if (actorLevel <= 3 && !selectedDeptHeadId) {
+      toast.error("Please select a Department");
+      return;
+    }
     if (discountType === "percentage" && Number(discountVal) > 100) {
       toast.error("Percentage discount cannot exceed 100%");
       return;
     }
-    const validItems = billRows.filter((r) => r.productId);
-    if (!clientName.trim() || validItems.length === 0) {
+    if (!clientName.trim() || billRows.length === 0) {
       toast.error("Client name and at least one product are required");
       return;
     }
-    const paid =
-      paidStatusChoice === "Paid"
-        ? totals.netTotal
-        : paidStatusChoice === "Pending"
-          ? 0
-          : Math.min(totals.netTotal, Math.max(0, Number(paidAmountInput) || 0));
 
     setSaving(true);
     try {
+      const chosenDept = departmentHeads.find((d) => d.id === selectedDeptHeadId);
       const res = await fetch("/api/v1/inventory/billing", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          departmentHeadId: actorLevel <= 3 ? selectedDeptHeadId : null,
+          department: chosenDept?.department || actorDepartment,
           clientId: selectedClientId || null,
           clientName: clientName.trim(),
           clientPhone,
           clientEmail,
           deliveryAddress,
+          deliveryDate: orderDate,
           clientGSTIN,
-          items: validItems,
-          installationCharges: Number(installationCharges) || 0,
-          deliveryCharges: Number(deliveryCharges) || 0,
+          items: billRows,
           discountType,
           discount: Number(discountVal) || 0,
           modeOfPayment,
-          paidAmount: paid,
+          paidAmount: totals.paid,
         }),
       });
       const json = await res.json();
@@ -381,6 +404,9 @@ export default function ProductBillingPage() {
       setCreateOpen(false);
       await queryClient.invalidateQueries({ queryKey: ["inv-billing"] });
       await queryClient.invalidateQueries({ queryKey: ["inv-products"] });
+      if (printAfter && json.data) {
+        setInvoiceBill(json.data);
+      }
     } finally {
       setSaving(false);
     }
@@ -680,18 +706,20 @@ export default function ProductBillingPage() {
             size="sm"
             className="gap-1.5 bg-[#1e2330] text-white"
             onClick={() => {
+              setCounterTab("scanner");
+              setClientInputMethod("manual");
+              setSelectedDeptHeadId("");
               setSelectedClientId("");
               setClientName("");
               setClientPhone("");
               setClientEmail("");
               setDeliveryAddress("");
               setClientGSTIN("");
-              setBillRows([
-                { productId: "", quantity: 1, unitPrice: 0, cgst: 9, sgst: 9, igst: 0 },
-              ]);
-              setInstallationCharges("0");
-              setDeliveryCharges("0");
+              setClientGSTName("");
+              setBillRows([]);
               setDiscountVal("0");
+              setPaidStatusChoice("Pending");
+              setPaidAmountInput("0");
               setCreateOpen(true);
             }}
           >
@@ -787,273 +815,461 @@ export default function ProductBillingPage() {
         />
       </div>
 
-      {/* Create Multi-Product Bill Modal */}
+      {/* Add New Product Details (POS Billing Counter + Order Information + Payment Section) */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-[740px] max-h-[90vh] overflow-y-auto">
+        <DialogContent className="sm:max-w-[1080px] max-h-[92vh] overflow-y-auto p-5">
           <DialogHeader>
-            <DialogTitle>Create Product Bill</DialogTitle>
-            <DialogDescription>
-              Select client (or enter walk-in), scan barcodes or add products, and compute CGST/SGST/IGST.
-            </DialogDescription>
+            <DialogTitle className="text-base font-semibold">Add New product details</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleCreateBill} className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label className="text-xs">Select Existing Client (Optional)</Label>
-                <InfiniteScrollSelect
-                  value={selectedClientId}
-                  onChange={(id) => {
-                    setSelectedClientId(id);
-                    const c = clients.find((x) => x._id === id);
-                    if (c) {
-                      setClientName(c.clientName);
-                      setClientPhone(c.phone);
-                      setClientEmail(c.email);
-                      setDeliveryAddress(c.billingAddress);
-                      setClientGSTIN(c.clientGSTIN);
-                    }
-                  }}
-                  placeholder="Search saved client..."
-                  onSearchChange={setClientSearch}
-                  isLoading={loadingClients}
-                  hasNextPage={hasNextClients}
-                  isFetchingNextPage={fetchingNextClients}
-                  fetchNextPage={fetchNextClients}
-                  options={clients.map((c) => ({
-                    value: c._id,
-                    label: `${c.clientName} (${c.phone || "No phone"})`,
-                  }))}
-                  selectedLabel={clients.find((c) => c._id === selectedClientId)?.clientName}
-                />
-              </div>
 
-              <div className="flex items-end gap-2">
-                <div className="flex-1 space-y-1.5">
-                  <Label className="text-xs">Scan Barcode / SKU</Label>
-                  <Input
-                    value={barcodeInput}
-                    onChange={(e) => setBarcodeInput(e.target.value)}
-                    placeholder="6-digit barcode or SKU"
-                  />
-                </div>
-                <Button type="button" variant="outline" onClick={handleBarcodeLookup} className="gap-1">
-                  <Barcode className="h-4 w-4" /> Scan
-                </Button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="space-y-1">
-                <Label className="text-xs">Client Name *</Label>
-                <Input value={clientName} onChange={(e) => setClientName(e.target.value)} required className="h-8 text-xs" />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Phone</Label>
-                <Input value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} className="h-8 text-xs" />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Email</Label>
-                <Input value={clientEmail} onChange={(e) => setClientEmail(e.target.value)} className="h-8 text-xs" />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">GSTIN</Label>
-                <Input value={clientGSTIN} onChange={(e) => setClientGSTIN(e.target.value)} className="h-8 text-xs" />
-              </div>
-            </div>
-
-            {/* Product Rows */}
-            <div className="space-y-2 rounded-lg border p-3 bg-slate-50">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs font-semibold">Products</Label>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 text-xs gap-1"
-                  onClick={() =>
-                    setBillRows((p) => [
-                      ...p,
-                      { productId: "", quantity: 1, unitPrice: 0, cgst: 9, sgst: 9, igst: 0 },
-                    ])
-                  }
-                >
-                  <Plus className="h-3 w-3" /> Add Row
-                </Button>
-              </div>
-
-              {billRows.map((row, idx) => (
-                <div key={idx} className="grid grid-cols-12 gap-2 items-end bg-white p-2 rounded border">
-                  <div className="col-span-5">
-                    <Label className="text-[11px]">Product</Label>
-                    <InfiniteScrollSelect
-                      value={row.productId}
-                      onChange={(pid) => {
-                        if (billRows.some((r, i) => i !== idx && r.productId === pid)) {
-                          toast.error("Duplicate product not allowed");
-                          return;
-                        }
-                        const prod = products.find((p) => p._id === pid);
-                        setBillRows((prev) =>
-                          prev.map((r, i) =>
-                            i === idx
-                              ? {
-                                  ...r,
-                                  productId: pid,
-                                  unitPrice: prod?.sellingPrice ?? 0,
-                                  cgst: (prod?.gstPercent ?? 18) / 2,
-                                  sgst: (prod?.gstPercent ?? 18) / 2,
-                                  igst: 0,
-                                }
-                              : r
-                          )
-                        );
-                      }}
-                      placeholder="Select product"
-                      onSearchChange={setProdSearch}
-                      isLoading={loadingProds}
-                      hasNextPage={hasNextProds}
-                      isFetchingNextPage={fetchingNextProds}
-                      fetchNextPage={fetchNextProds}
-                      options={products.map((p) => ({
-                        value: p._id,
-                        label: `${p.productName} (${p.quantity} pcs · ₹${p.sellingPrice})`,
-                      }))}
-                      selectedLabel={products.find((p) => p._id === row.productId)?.productName}
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <Label className="text-[11px]">Qty</Label>
-                    <Input
-                      type="number"
-                      min={1}
-                      value={row.quantity}
-                      onChange={(e) =>
-                        setBillRows((p) =>
-                          p.map((r, i) => (i === idx ? { ...r, quantity: Number(e.target.value) || 1 } : r))
-                        )
-                      }
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <Label className="text-[11px]">Price ₹</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      value={row.unitPrice}
-                      onChange={(e) =>
-                        setBillRows((p) =>
-                          p.map((r, i) => (i === idx ? { ...r, unitPrice: Number(e.target.value) || 0 } : r))
-                        )
-                      }
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <Label className="text-[11px]">GST %</Label>
-                    <Input
-                      type="number"
-                      min={0}
-                      value={row.cgst + row.sgst + row.igst}
-                      onChange={(e) => {
-                        const g = Number(e.target.value) || 0;
-                        setBillRows((p) =>
-                          p.map((r, i) => (i === idx ? { ...r, cgst: g / 2, sgst: g / 2, igst: 0 } : r))
-                        );
-                      }}
-                      className="h-8 text-xs"
-                    />
-                  </div>
-                  <div className="col-span-1 flex justify-end">
-                    {billRows.length > 1 && (
-                      <Button
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Left 8 Columns: Billing Counter + Order Information */}
+            <div className="lg:col-span-8 space-y-4">
+              {/* Billing Counter */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-semibold text-blue-700 flex items-center gap-1.5">
+                      <Barcode className="h-4 w-4" /> Billing Counter
+                    </span>
+                    <div className="inline-flex rounded-md border border-slate-200 p-0.5 bg-slate-50">
+                      <button
                         type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="h-8 w-8 text-rose-600"
-                        onClick={() => setBillRows((p) => p.filter((_, i) => i !== idx))}
+                        onClick={() => setCounterTab("scanner")}
+                        className={`px-2.5 py-1 rounded text-xs font-medium transition ${
+                          counterTab === "scanner"
+                            ? "bg-indigo-600 text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </Button>
+                        Barcode Scanner
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCounterTab("select")}
+                        className={`px-2.5 py-1 rounded text-xs font-medium transition ${
+                          counterTab === "select"
+                            ? "bg-indigo-600 text-white"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        Select Product
+                      </button>
+                    </div>
+                    <Badge className="bg-emerald-600 text-white text-[10px]">
+                      Scanner Active
+                    </Badge>
+                  </div>
+                  <Badge variant="outline" className="bg-slate-800 text-white border-slate-800 text-xs">
+                    {billRows.length} items
+                  </Badge>
+                </div>
+
+                {counterTab === "scanner" ? (
+                  <div className="flex items-center gap-2">
+                    <Input
+                      value={barcodeInput}
+                      onChange={(e) => setBarcodeInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleBarcodeLookup();
+                        }
+                      }}
+                      placeholder="Scan barcode here..."
+                      className="h-10 border-indigo-400 focus-visible:ring-indigo-500"
+                    />
+                    <Button type="button" variant="outline" onClick={handleBarcodeLookup}>
+                      Scan
+                    </Button>
+                    <Button type="button" variant="outline" onClick={() => setBarcodeInput("")}>
+                      Clear
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1">
+                      <InfiniteScrollSelect
+                        value={pickerProductId}
+                        onChange={(pid) => {
+                          setPickerProductId(pid);
+                          const p = products.find((x) => x._id === pid);
+                          if (p) addProductToCart(p);
+                        }}
+                        placeholder="Search & select product..."
+                        onSearchChange={setProdSearch}
+                        isLoading={loadingProds}
+                        hasNextPage={hasNextProds}
+                        isFetchingNextPage={fetchingNextProds}
+                        fetchNextPage={fetchNextProds}
+                        options={products.map((p) => ({
+                          value: p._id,
+                          label: `${p.productName} (${p.quantity} pcs · ₹${p.sellingPrice})`,
+                        }))}
+                        selectedLabel={products.find((p) => p._id === pickerProductId)?.productName}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 flex items-center justify-between text-xs text-slate-600">
+                  <span>
+                    # Items: <strong className="text-slate-900">{billRows.length}</strong> &nbsp; ₹ Value:{" "}
+                    <strong className="text-slate-900">₹{totals.base.toFixed(2)}</strong>
+                  </span>
+                  <span className="text-emerald-600 font-medium">Scanner ready</span>
+                </div>
+
+                {billRows.length === 0 ? (
+                  <div className="rounded-lg bg-slate-100/80 border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500 space-y-1">
+                    <p className="font-semibold text-slate-700">No items scanned</p>
+                    <p>Scan a product barcode or switch to Select Product to start billing</p>
+                  </div>
+                ) : (
+                  <div className="space-y-2 max-h-[210px] overflow-y-auto">
+                    {billRows.map((row, idx) => (
+                      <div key={row.productId} className="grid grid-cols-12 gap-2 items-center rounded-lg border p-2 text-xs bg-white">
+                        <div className="col-span-5 font-semibold text-slate-900 truncate">
+                          {row.productName}
+                        </div>
+                        <div className="col-span-2">
+                          <Input
+                            type="number"
+                            min={1}
+                            value={row.quantity}
+                            onChange={(e) =>
+                              setBillRows((p) =>
+                                p.map((r, i) => (i === idx ? { ...r, quantity: Math.max(1, Number(e.target.value) || 1) } : r))
+                              )
+                            }
+                            className="h-7 text-xs"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <Input
+                            type="number"
+                            min={0}
+                            value={row.unitPrice}
+                            onChange={(e) =>
+                              setBillRows((p) =>
+                                p.map((r, i) => (i === idx ? { ...r, unitPrice: Number(e.target.value) || 0 } : r))
+                              )
+                            }
+                            className="h-7 text-xs"
+                          />
+                        </div>
+                        <div className="col-span-2 text-right font-semibold">
+                          ₹{(row.quantity * row.unitPrice).toFixed(0)}
+                        </div>
+                        <div className="col-span-1 flex justify-end">
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7 text-rose-600"
+                            onClick={() => setBillRows((p) => p.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Order Information */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-blue-700">Order Information</h3>
+
+                <div className="rounded-lg bg-slate-50 border p-2.5 space-y-1.5">
+                  <Label className="text-xs font-semibold">Select Client Input Method</Label>
+                  <div className="flex items-center gap-4 text-xs">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        checked={clientInputMethod === "manual"}
+                        onChange={() => {
+                          setClientInputMethod("manual");
+                          setSelectedClientId("");
+                        }}
+                      />
+                      Manual Entry
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        checked={clientInputMethod === "existing"}
+                        onChange={() => setClientInputMethod("existing")}
+                      />
+                      Existing Clients
+                    </label>
+                  </div>
+                  {clientInputMethod === "existing" && (
+                    <div className="pt-1.5">
+                      <InfiniteScrollSelect
+                        value={selectedClientId}
+                        onChange={(id) => {
+                          setSelectedClientId(id);
+                          const c = clients.find((x) => x._id === id);
+                          if (c) {
+                            setClientName(c.clientName);
+                            setClientPhone(c.phone);
+                            setClientEmail(c.email);
+                            setDeliveryAddress(c.billingAddress);
+                            setClientGSTIN(c.clientGSTIN);
+                          }
+                        }}
+                        placeholder="Search & select existing client..."
+                        onSearchChange={setClientSearch}
+                        isLoading={loadingClients}
+                        hasNextPage={hasNextClients}
+                        isFetchingNextPage={fetchingNextClients}
+                        fetchNextPage={fetchNextClients}
+                        options={clients.map((c) => ({
+                          value: c._id,
+                          label: `${c.clientName} (${c.phone || "No phone"})`,
+                        }))}
+                        selectedLabel={clients.find((c) => c._id === selectedClientId)?.clientName}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Department *</Label>
+                    {actorLevel <= 3 ? (
+                      <InfiniteScrollSelect
+                        value={selectedDeptHeadId}
+                        onChange={(v) => setSelectedDeptHeadId(v)}
+                        placeholder="Select department"
+                        onSearchChange={setDeptSearch}
+                        fetchNextPage={() => {}}
+                        options={departmentHeads
+                          .filter(
+                            (d) =>
+                              !deptSearch ||
+                              d.name.toLowerCase().includes(deptSearch.toLowerCase()) ||
+                              d.department.toLowerCase().includes(deptSearch.toLowerCase())
+                          )
+                          .map((d) => ({
+                            value: d.id,
+                            label: `${d.department} (${d.name}${d.orgUnitName ? ` · ${d.orgUnitName}` : ""})`,
+                          }))}
+                        selectedLabel={(() => {
+                          const d = departmentHeads.find((x) => x.id === selectedDeptHeadId);
+                          return d ? `${d.department} (${d.name})` : undefined;
+                        })()}
+                      />
+                    ) : (
+                      <Input value={actorDepartment} readOnly className="h-9 text-xs bg-slate-50" />
                     )}
                   </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Client Name *</Label>
+                    <Input value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Enter name" required className="h-9 text-xs" />
+                  </div>
                 </div>
-              ))}
-            </div>
 
-            {/* Charges & Payment */}
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-              <div className="space-y-1">
-                <Label className="text-xs">Install ₹</Label>
-                <Input type="number" min={0} value={installationCharges} onChange={(e) => setInstallationCharges(e.target.value)} className="h-8 text-xs" />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Delivery ₹</Label>
-                <Input type="number" min={0} value={deliveryCharges} onChange={(e) => setDeliveryCharges(e.target.value)} className="h-8 text-xs" />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Discount Type</Label>
-                <Select value={discountType} onValueChange={(v) => setDiscountType(v as "fixed" | "percentage")}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="fixed">Fixed ₹</SelectItem>
-                    <SelectItem value="percentage">Percent %</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Discount</Label>
-                <Input type="number" min={0} value={discountVal} onChange={(e) => setDiscountVal(e.target.value)} className="h-8 text-xs" />
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Payment Mode</Label>
-                <Select value={modeOfPayment} onValueChange={(v) => setModeOfPayment(v ?? "UPI")}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Cash">Cash</SelectItem>
-                    <SelectItem value="UPI">UPI</SelectItem>
-                    <SelectItem value="Card">Card</SelectItem>
-                    <SelectItem value="Bank Transfer">Bank Transfer</SelectItem>
-                    <SelectItem value="Cheque">Cheque</SelectItem>
-                  </SelectContent>
-                </Select>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">Mobile Number *</Label>
+                    <Input value={clientPhone} onChange={(e) => setClientPhone(e.target.value)} placeholder="Enter 10-digit" className="h-9 text-xs" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Address</Label>
+                    <Input value={deliveryAddress} onChange={(e) => setDeliveryAddress(e.target.value)} placeholder="Enter address" className="h-9 text-xs" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">Order Date</Label>
+                    <Input type="date" value={orderDate} onChange={(e) => setOrderDate(e.target.value)} className="h-9 text-xs" />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <Label className="text-xs">GSTIN</Label>
+                    <Input value={clientGSTIN} onChange={(e) => setClientGSTIN(e.target.value)} placeholder="Enter GSTIN (optional)" className="h-9 text-xs" />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">GST Name</Label>
+                    <Input value={clientGSTName} onChange={(e) => setClientGSTName(e.target.value)} placeholder="Enter GST Registered Name (optional)" className="h-9 text-xs" />
+                  </div>
+                </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 items-end">
-              <div className="space-y-1">
-                <Label className="text-xs">Payment Status</Label>
-                <Select value={paidStatusChoice} onValueChange={(v) => setPaidStatusChoice(v as "Paid" | "Partial" | "Pending")}>
-                  <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Paid">Paid (Full)</SelectItem>
-                    <SelectItem value="Partial">Partial</SelectItem>
-                    <SelectItem value="Pending">Pending</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {paidStatusChoice === "Partial" && (
+            {/* Right 4 Columns: Payment Section + Order Summary */}
+            <div className="lg:col-span-4 space-y-4">
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-blue-700">Payment Section</h3>
+
                 <div className="space-y-1">
-                  <Label className="text-xs">Paid Amount ₹</Label>
-                  <Input type="number" min={1} value={paidAmountInput} onChange={(e) => setPaidAmountInput(e.target.value)} className="h-8 text-xs" />
+                  <Label className="text-xs">₹ Paid Amount</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={paidStatusChoice === "Paid" ? totals.netTotal.toFixed(2) : paidAmountInput}
+                    onChange={(e) => {
+                      setPaidAmountInput(e.target.value);
+                      if (paidStatusChoice === "Paid") setPaidStatusChoice("Partial");
+                    }}
+                    className="h-9 text-xs"
+                  />
+                  <div className="rounded bg-slate-50 px-2.5 py-1.5 flex justify-between text-xs">
+                    <span className="text-slate-600">Remaining:</span>
+                    <strong className="text-emerald-600">₹{totals.remaining.toFixed(2)}</strong>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-[11px] border-emerald-500 text-emerald-700"
+                      onClick={() => {
+                        setPaidStatusChoice("Paid");
+                        setPaidAmountInput(totals.netTotal.toFixed(2));
+                      }}
+                    >
+                      Mark Paid
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-[11px] border-amber-500 text-amber-700"
+                      onClick={() => {
+                        setPaidStatusChoice("Partial");
+                        setPaidAmountInput((totals.netTotal * 0.5).toFixed(2));
+                      }}
+                    >
+                      50% Partial
+                    </Button>
+                  </div>
                 </div>
-              )}
-            </div>
 
-            <div className="rounded-lg border bg-slate-50 p-3 flex flex-wrap items-center justify-between text-xs">
-              <span>
-                Base: ₹{totals.base.toFixed(0)} · GST: ₹{totals.gst.toFixed(0)} · Disc: -₹{totals.disc.toFixed(0)}
-              </span>
-              <strong className="text-sm text-slate-900">Net Total: ₹{totals.netTotal.toFixed(0)}</strong>
-            </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">% Discount</Label>
+                  <div className="grid grid-cols-2 gap-1 p-0.5 rounded bg-slate-100 border">
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType("fixed")}
+                      className={`py-1 rounded text-[11px] font-medium ${discountType === "fixed" ? "bg-indigo-600 text-white" : "text-slate-600"}`}
+                    >
+                      ₹ Fixed Amount
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDiscountType("percentage")}
+                      className={`py-1 rounded text-[11px] font-medium ${discountType === "percentage" ? "bg-indigo-600 text-white" : "text-slate-600"}`}
+                    >
+                      % Percentage
+                    </button>
+                  </div>
+                  <Input
+                    type="number"
+                    min={0}
+                    value={discountVal}
+                    onChange={(e) => setDiscountVal(e.target.value)}
+                    placeholder="Enter discount amount"
+                    className="h-8 text-xs"
+                  />
+                </div>
 
-            <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
-              <Button type="submit" disabled={saving} className="bg-[#1e2330] text-white">
-                {saving ? "Generating..." : "Generate Bill"}
-              </Button>
-            </DialogFooter>
-          </form>
+                <div className="space-y-1">
+                  <Label className="text-xs">Order Platform</Label>
+                  <Select value={orderPlatform} onValueChange={(v) => setOrderPlatform(v as "Offline" | "Online" | "Shopify")}>
+                    <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Offline">Offline</SelectItem>
+                      <SelectItem value="Online">Online</SelectItem>
+                      <SelectItem value="Shopify">Shopify</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">Payment Status *</Label>
+                  <Select value={paidStatusChoice} onValueChange={(v) => setPaidStatusChoice(v as "Paid" | "Partial" | "Pending")}>
+                    <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Paid">Paid</SelectItem>
+                      <SelectItem value="Partial">Partial</SelectItem>
+                      <SelectItem value="Pending">Pending</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">Mode of Payment *</Label>
+                  <Select value={modeOfPayment} onValueChange={(v) => setModeOfPayment(v ?? "UPI")}>
+                    <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="Cash">Cash</SelectItem>
+                      <SelectItem value="UPI">UPI</SelectItem>
+                      <SelectItem value="Card">Card</SelectItem>
+                      <SelectItem value="Bank Transfer">Bank Transfer</SelectItem>
+                      <SelectItem value="Cheque">Cheque</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* Order Summary */}
+              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2 text-xs">
+                <h3 className="text-sm font-semibold text-blue-700">Order Summary</h3>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Products Value:</span>
+                  <span>₹{totals.base.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Subtotal (incl. GST):</span>
+                  <span>₹{totals.subtotal.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between font-bold text-sm border-t pt-1.5">
+                  <span>Grand Total:</span>
+                  <span className="text-indigo-700">₹{totals.netTotal.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-emerald-600">
+                  <span>Paid:</span>
+                  <span>₹{totals.paid.toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between text-slate-700">
+                  <span>Remaining:</span>
+                  <span>₹{totals.remaining.toFixed(2)}</span>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <Badge variant="outline" className="bg-slate-800 text-white text-[10px]">
+                    {paidStatusChoice}
+                  </Badge>
+                  <span className="text-[11px] text-slate-500">{totals.pctPaid.toFixed(1)}% Paid</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter className="border-t pt-3 gap-2">
+            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={() => submitBillOrder(false)}
+              className="bg-indigo-600 hover:bg-indigo-700 text-white"
+            >
+              {saving ? "Saving..." : "Save Order"}
+            </Button>
+            <Button
+              type="button"
+              disabled={saving}
+              onClick={() => submitBillOrder(true)}
+              className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
+            >
+              <Printer className="h-4 w-4" /> Submit &amp; Print
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
