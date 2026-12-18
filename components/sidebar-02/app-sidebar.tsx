@@ -186,11 +186,7 @@ const allCrmRoutes: Route[] = [
     link: "/dashboard/helpdesk",
     subs: [
       { id: "hd_tickets", title: "Ticket Management", link: "/dashboard/helpdesk" },
-      { id: "hd_sla", title: "SLA & Escalations", link: "/dashboard/helpdesk/sla" },
-      { id: "hd_rules", title: "Assignment Rules", link: "/dashboard/helpdesk/assignment-rules" },
       { id: "hd_customers", title: "Customer Management", link: "/dashboard/helpdesk/customers" },
-      { id: "hd_self_service", title: "Customer Self-Service", link: "/dashboard/helpdesk/self-service" },
-      { id: "hd_customization", title: "Customization & Controls", link: "/dashboard/helpdesk/customization" },
       { id: "hd_insights", title: "Insights & Reporting", link: "/dashboard/helpdesk/insights" },
     ],
   },
