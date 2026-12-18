@@ -5,15 +5,17 @@ import { Building2, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-type Company = { _id: string; companyCode: string; name: string; gstin: string; financialYear: string; state: string; address: string; phone: string; email: string; isDefault: boolean };
-
+type Company = { _id: string; companyCode: string; name: string; gstin: string; financialYear: string; state: string; address: string; phone: string; email: string };
 const EMPTY = { companyCode: "", name: "", gstin: "", financialYear: "2026-2027", state: "", address: "", phone: "", email: "" };
 
 export default function MargCompanyPage() {
   const [rows, setRows] = useState<Company[]>([]);
   const [form, setForm] = useState(EMPTY);
   const [editId, setEditId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/v1/marg/companies");
@@ -25,6 +27,18 @@ export default function MargCompanyPage() {
     load();
   }, [load]);
 
+  const openCreate = () => {
+    setEditId(null);
+    setForm(EMPTY);
+    setOpen(true);
+  };
+
+  const openEdit = (r: Company) => {
+    setEditId(r._id);
+    setForm({ companyCode: r.companyCode, name: r.name, gstin: r.gstin, financialYear: r.financialYear, state: r.state, address: r.address, phone: r.phone, email: r.email });
+    setOpen(true);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/v1/marg/companies", {
@@ -34,6 +48,7 @@ export default function MargCompanyPage() {
     });
     if (!res.ok) return toast.error("Failed to save company");
     toast.success(editId ? "Company updated" : "Company created");
+    setOpen(false);
     setForm(EMPTY);
     setEditId(null);
     load();
@@ -46,58 +61,72 @@ export default function MargCompanyPage() {
   };
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-900">1. Company Creation (Marg ERP)</h1>
-        <p className="text-xs text-slate-500">Create, edit, and manage business companies, GSTIN, and financial years.</p>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-900">1. Company Creation</h1>
+          <p className="text-xs text-slate-500">Manage business companies, GSTIN, and financial years.</p>
+        </div>
+        <Button size="sm" onClick={openCreate}>
+          <Plus className="h-4 w-4 mr-1.5" /> Add Company
+        </Button>
       </div>
 
-      <form onSubmit={submit} className="bg-white border border-slate-200 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-        <Input required placeholder="Company Name *" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Input placeholder="Company Code (auto)" value={form.companyCode} onChange={(e) => setForm({ ...form, companyCode: e.target.value })} />
-        <Input placeholder="GSTIN" value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} />
-        <Input placeholder="Financial Year (2026-2027)" value={form.financialYear} onChange={(e) => setForm({ ...form, financialYear: e.target.value })} />
-        <Input placeholder="State" value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} />
-        <Input placeholder="Phone" value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-        <Input placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-        <Input placeholder="Address" value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-        <div className="col-span-2 sm:col-span-4 flex gap-2">
-          <Button type="submit" size="sm"><Plus className="h-3.5 w-3.5 mr-1" /> {editId ? "Update Company" : "Create Company"}</Button>
-          {editId && <Button type="button" variant="outline" size="sm" onClick={() => { setEditId(null); setForm(EMPTY); }}>Cancel</Button>}
-        </div>
-      </form>
-
-      <div className="bg-white border border-slate-200 rounded-lg p-4 overflow-x-auto">
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <table className="w-full text-xs">
-          <thead>
-            <tr className="border-b text-left text-slate-500">
-              <th className="py-2 pr-2">Code</th>
-              <th className="py-2 pr-2">Company Name</th>
-              <th className="py-2 pr-2">GSTIN</th>
-              <th className="py-2 pr-2">FY</th>
-              <th className="py-2 pr-2">State / Contact</th>
-              <th className="py-2">Actions</th>
+          <thead className="bg-slate-50 border-b text-left text-slate-600">
+            <tr>
+              <th className="py-2.5 px-3">Code</th>
+              <th className="py-2.5 px-3">Company Name</th>
+              <th className="py-2.5 px-3">GSTIN</th>
+              <th className="py-2.5 px-3">FY</th>
+              <th className="py-2.5 px-3">State / Contact</th>
+              <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {rows.length === 0 ? (
-              <tr><td colSpan={6} className="py-6 text-center text-slate-400">No companies created yet.</td></tr>
+              <tr><td colSpan={6} className="py-8 text-center text-slate-400">No companies yet. Click Add Company to create one.</td></tr>
             ) : rows.map((r) => (
-              <tr key={r._id}>
-                <td className="py-2 pr-2 font-mono">{r.companyCode}</td>
-                <td className="py-2 pr-2 font-medium text-slate-900 flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5 text-slate-400" /> {r.name}</td>
-                <td className="py-2 pr-2 font-mono">{r.gstin || "—"}</td>
-                <td className="py-2 pr-2">{r.financialYear}</td>
-                <td className="py-2 pr-2 text-slate-500">{r.state} {r.phone ? `· ${r.phone}` : ""}</td>
-                <td className="py-2 flex gap-2">
-                  <button onClick={() => { setEditId(r._id); setForm({ companyCode: r.companyCode, name: r.name, gstin: r.gstin, financialYear: r.financialYear, state: r.state, address: r.address, phone: r.phone, email: r.email }); }} className="text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
-                  <button onClick={() => remove(r._id)} className="text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
+              <tr key={r._id} className="hover:bg-slate-50">
+                <td className="py-2.5 px-3 font-mono">{r.companyCode}</td>
+                <td className="py-2.5 px-3 font-medium text-slate-900 flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5 text-slate-400" /> {r.name}</td>
+                <td className="py-2.5 px-3 font-mono">{r.gstin || "—"}</td>
+                <td className="py-2.5 px-3">{r.financialYear}</td>
+                <td className="py-2.5 px-3 text-slate-500">{r.state} {r.phone ? `· ${r.phone}` : ""}</td>
+                <td className="py-2.5 px-3 text-right">
+                  <div className="inline-flex gap-1.5">
+                    <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => openEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>
+                    <Button variant="outline" size="sm" className="h-7 px-2 text-red-600 hover:text-red-700" onClick={() => remove(r._id)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editId ? "Edit Company" : "Add Company"}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submit} className="grid grid-cols-2 gap-3 text-xs">
+            <div><Label className="text-xs">Company Name *</Label><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div><Label className="text-xs">Company Code</Label><Input placeholder="Auto" value={form.companyCode} onChange={(e) => setForm({ ...form, companyCode: e.target.value })} /></div>
+            <div><Label className="text-xs">GSTIN</Label><Input value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} /></div>
+            <div><Label className="text-xs">Financial Year</Label><Input value={form.financialYear} onChange={(e) => setForm({ ...form, financialYear: e.target.value })} /></div>
+            <div><Label className="text-xs">State</Label><Input value={form.state} onChange={(e) => setForm({ ...form, state: e.target.value })} /></div>
+            <div><Label className="text-xs">Phone</Label><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></div>
+            <div><Label className="text-xs">Email</Label><Input value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></div>
+            <div><Label className="text-xs">Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
+            <DialogFooter className="col-span-2 pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" size="sm">{editId ? "Update" : "Save"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

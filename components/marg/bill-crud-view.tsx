@@ -1,10 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Pencil, Plus, Receipt, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type Ledger = { _id: string; name: string; group: string };
 type Item = { _id: string; code: string; name: string; purchaseRate: number; saleRate: number; gstPct: number; currentStock: number };
@@ -28,11 +30,12 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
   const [items, setItems] = useState<Item[]>([]);
 
+  const [open, setOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const [ledgerId, setLedgerId] = useState("");
   const [billDate, setBillDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<{ itemId: string; itemName: string; code: string; qty: number; rate: number; discountPct: number; gstPct: number }[]>([]);
-  const [editId, setEditId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [bRes, lRes, iRes] = await Promise.all([
@@ -49,6 +52,29 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
   useEffect(() => {
     load();
   }, [load]);
+
+  const openCreate = () => {
+    setEditId(null);
+    setLedgerId("");
+    setBillDate(new Date().toISOString().slice(0, 10));
+    setNotes("");
+    const first = items[0];
+    setLines(
+      first
+        ? [{ itemId: first._id, itemName: first.name, code: first.code, qty: 1, rate: isSales ? first.saleRate : first.purchaseRate, discountPct: 0, gstPct: first.gstPct }]
+        : []
+    );
+    setOpen(true);
+  };
+
+  const openEdit = (b: Bill) => {
+    setEditId(b._id);
+    setLedgerId(b.ledgerId);
+    setBillDate(b.billDate.slice(0, 10));
+    setNotes(b.notes);
+    setLines([]);
+    setOpen(true);
+  };
 
   const addLine = () => {
     const first = items[0];
@@ -72,14 +98,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
     setLines((prev) =>
       prev.map((l, i) =>
         i === idx
-          ? {
-              ...l,
-              itemId: found._id,
-              itemName: found.name,
-              code: found.code,
-              rate: isSales ? found.saleRate : found.purchaseRate,
-              gstPct: found.gstPct,
-            }
+          ? { ...l, itemId: found._id, itemName: found.name, code: found.code, rate: isSales ? found.saleRate : found.purchaseRate, gstPct: found.gstPct }
           : l
       )
     );
@@ -98,8 +117,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
       });
       if (!res.ok) return toast.error("Failed to update bill");
       toast.success("Bill updated");
-      setEditId(null);
-      setNotes("");
+      setOpen(false);
       load();
       return;
     }
@@ -108,19 +126,11 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
     const res = await fetch("/api/v1/marg/bills", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        billType,
-        billDate,
-        ledgerId: party._id,
-        ledgerName: party.name,
-        items: lines,
-        notes,
-      }),
+      body: JSON.stringify({ billType, billDate, ledgerId: party._id, ledgerName: party.name, items: lines, notes }),
     });
     if (!res.ok) return toast.error("Failed to create bill");
     toast.success(`${isSales ? "Sales" : "Purchase"} Bill created & stock updated`);
-    setLines([]);
-    setNotes("");
+    setOpen(false);
     load();
   };
 
@@ -136,100 +146,109 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
   }, 0);
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-900">
-          {isSales ? "2. Sales Bill (Invoice)" : "3. Purchase Bill (Inward)"}
-        </h1>
-        <p className="text-xs text-slate-500">
-          {isSales
-            ? "Create Sales Bills linked to Customer Ledgers & Item Master (auto-deducts stock and feeds Sales Book)."
-            : "Create Purchase Bills linked to Supplier Ledgers & Item Master (auto-adds stock and tracks payables)."}
-        </p>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-900">
+            {isSales ? "2. Sales Bill (Invoice)" : "3. Purchase Bill (Inward)"}
+          </h1>
+          <p className="text-xs text-slate-500">
+            {isSales ? "Sales Bills linked to Customer Ledgers & Item Master." : "Purchase Bills linked to Supplier Ledgers & Item Master."}
+          </p>
+        </div>
+        <Button size="sm" onClick={openCreate}>
+          <Plus className="h-4 w-4 mr-1.5" /> Add {isSales ? "Sales" : "Purchase"} Bill
+        </Button>
       </div>
 
-      <form onSubmit={submit} className="bg-white border border-slate-200 rounded-lg p-4 space-y-3 text-xs">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <select required value={ledgerId} onChange={(e) => setLedgerId(e.target.value)} className="h-9 border rounded px-2 bg-white">
-            <option value="">Select Party Ledger *</option>
-            {ledgers.map((l) => (
-              <option key={l._id} value={l._id}>{l.name} ({l.group === "SUNDRY_DEBTOR" ? "Customer" : "Supplier"})</option>
-            ))}
-          </select>
-          <Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} />
-          <Input placeholder="Notes / Remarks" value={notes} onChange={(e) => setNotes(e.target.value)} />
-        </div>
-
-        {!editId && (
-          <div className="space-y-2 border-t pt-3">
-            <div className="flex justify-between items-center">
-              <span className="font-semibold text-slate-700">Bill Line Items</span>
-              <Button type="button" variant="outline" size="sm" onClick={addLine}>
-                <Plus className="h-3.5 w-3.5 mr-1" /> Add Item Row
-              </Button>
-            </div>
-            {lines.map((l, idx) => (
-              <div key={idx} className="grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
-                <select value={l.itemId} onChange={(e) => selectLineItem(idx, e.target.value)} className="h-8 border rounded px-2 bg-white col-span-2">
-                  {items.map((it) => (
-                    <option key={it._id} value={it._id}>{it.name} (Stock: {it.currentStock})</option>
-                  ))}
-                </select>
-                <Input type="number" min={1} placeholder="Qty" value={l.qty} onChange={(e) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, qty: Number(e.target.value) } : x)))} className="h-8" />
-                <Input type="number" placeholder="Rate ₹" value={l.rate} onChange={(e) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, rate: Number(e.target.value) } : x)))} className="h-8" />
-                <Input type="number" placeholder="GST %" value={l.gstPct} onChange={(e) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, gstPct: Number(e.target.value) } : x)))} className="h-8" />
-                <button type="button" onClick={() => setLines((p) => p.filter((_, i) => i !== idx))} className="text-red-500 text-left">Remove</button>
-              </div>
-            ))}
-            {lines.length > 0 && <div className="text-right font-bold text-sm text-slate-900">Estimated Total: ₹{estTotal.toLocaleString()}</div>}
-          </div>
-        )}
-
-        <div className="flex gap-2">
-          <Button type="submit" size="sm">
-            <Receipt className="h-3.5 w-3.5 mr-1" /> {editId ? "Update Bill" : `Save ${isSales ? "Sales" : "Purchase"} Bill`}
-          </Button>
-          {editId && <Button type="button" variant="outline" size="sm" onClick={() => { setEditId(null); setNotes(""); }}>Cancel</Button>}
-        </div>
-      </form>
-
-      <div className="bg-white border border-slate-200 rounded-lg p-4 overflow-x-auto">
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <table className="w-full text-xs">
-          <thead>
-            <tr className="border-b text-left text-slate-500">
-              <th className="py-2 pr-2">Bill #</th>
-              <th className="py-2 pr-2">Date</th>
-              <th className="py-2 pr-2">Party</th>
-              <th className="py-2 pr-2">Items</th>
-              <th className="py-2 pr-2">Total</th>
-              <th className="py-2 pr-2">Paid/Recd</th>
-              <th className="py-2 pr-2">Balance</th>
-              <th className="py-2 pr-2">Status</th>
-              <th className="py-2">Actions</th>
+          <thead className="bg-slate-50 border-b text-left text-slate-600">
+            <tr>
+              <th className="py-2.5 px-3">Bill #</th>
+              <th className="py-2.5 px-3">Date</th>
+              <th className="py-2.5 px-3">Party</th>
+              <th className="py-2.5 px-3">Items</th>
+              <th className="py-2.5 px-3">Total</th>
+              <th className="py-2.5 px-3">Paid/Recd</th>
+              <th className="py-2.5 px-3">Balance</th>
+              <th className="py-2.5 px-3">Status</th>
+              <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {bills.length === 0 ? (
-              <tr><td colSpan={9} className="py-6 text-center text-slate-400">No bills created yet.</td></tr>
+              <tr><td colSpan={9} className="py-8 text-center text-slate-400">No bills yet. Click Add {isSales ? "Sales" : "Purchase"} Bill.</td></tr>
             ) : bills.map((b) => (
-              <tr key={b._id}>
-                <td className="py-2 pr-2 font-mono">{b.billNo}</td>
-                <td className="py-2 pr-2">{new Date(b.billDate).toLocaleDateString()}</td>
-                <td className="py-2 pr-2 font-medium text-slate-900">{b.ledgerName}</td>
-                <td className="py-2 pr-2 text-slate-500">{b.items.map((x) => `${x.itemName}×${x.qty}`).join(", ")}</td>
-                <td className="py-2 pr-2 font-semibold">₹{b.grandTotal.toLocaleString()}</td>
-                <td className="py-2 pr-2 text-emerald-700">₹{b.paidAmount.toLocaleString()}</td>
-                <td className="py-2 pr-2 text-red-600 font-semibold">₹{b.balanceDue.toLocaleString()}</td>
-                <td className="py-2 pr-2"><span className="px-2 py-0.5 rounded bg-slate-100 text-[10px]">{b.paymentStatus}</span></td>
-                <td className="py-2 flex gap-2">
-                  <button onClick={() => { setEditId(b._id); setLedgerId(b.ledgerId); setBillDate(b.billDate.slice(0, 10)); setNotes(b.notes); }} className="text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
-                  <button onClick={() => remove(b._id)} className="text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
+              <tr key={b._id} className="hover:bg-slate-50">
+                <td className="py-2.5 px-3 font-mono">{b.billNo}</td>
+                <td className="py-2.5 px-3">{new Date(b.billDate).toLocaleDateString()}</td>
+                <td className="py-2.5 px-3 font-medium text-slate-900">{b.ledgerName}</td>
+                <td className="py-2.5 px-3 text-slate-500">{b.items.map((x) => `${x.itemName}×${x.qty}`).join(", ")}</td>
+                <td className="py-2.5 px-3 font-semibold">₹{b.grandTotal.toLocaleString()}</td>
+                <td className="py-2.5 px-3 text-emerald-700">₹{b.paidAmount.toLocaleString()}</td>
+                <td className="py-2.5 px-3 text-red-600 font-semibold">₹{b.balanceDue.toLocaleString()}</td>
+                <td className="py-2.5 px-3"><span className="px-2 py-0.5 rounded bg-slate-100 text-[10px]">{b.paymentStatus}</span></td>
+                <td className="py-2.5 px-3 text-right">
+                  <div className="inline-flex gap-1.5">
+                    <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => openEdit(b)}><Pencil className="h-3.5 w-3.5" /></Button>
+                    <Button variant="outline" size="sm" className="h-7 px-2 text-red-600 hover:text-red-700" onClick={() => remove(b._id)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editId ? `Edit ${isSales ? "Sales" : "Purchase"} Bill` : `Add ${isSales ? "Sales" : "Purchase"} Bill`}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submit} className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <Label className="text-xs">Party Ledger *</Label>
+                <select required value={ledgerId} onChange={(e) => setLedgerId(e.target.value)} className="w-full h-9 border rounded px-2 bg-white">
+                  <option value="">Select Party *</option>
+                  {ledgers.map((l) => (
+                    <option key={l._id} value={l._id}>{l.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div><Label className="text-xs">Bill Date</Label><Input type="date" value={billDate} onChange={(e) => setBillDate(e.target.value)} /></div>
+              <div><Label className="text-xs">Notes</Label><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></div>
+            </div>
+
+            {!editId && (
+              <div className="space-y-2 border-t pt-3">
+                <div className="flex justify-between items-center">
+                  <span className="font-semibold text-slate-700">Item Lines</span>
+                  <Button type="button" variant="outline" size="sm" onClick={addLine}><Plus className="h-3.5 w-3.5 mr-1" /> Add Item</Button>
+                </div>
+                {lines.map((l, idx) => (
+                  <div key={idx} className="grid grid-cols-6 gap-2 items-center">
+                    <select value={l.itemId} onChange={(e) => selectLineItem(idx, e.target.value)} className="h-8 border rounded px-2 bg-white col-span-2">
+                      {items.map((it) => <option key={it._id} value={it._id}>{it.name} ({it.currentStock})</option>)}
+                    </select>
+                    <Input type="number" min={1} placeholder="Qty" value={l.qty} onChange={(e) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, qty: Number(e.target.value) } : x)))} className="h-8" />
+                    <Input type="number" placeholder="Rate" value={l.rate} onChange={(e) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, rate: Number(e.target.value) } : x)))} className="h-8" />
+                    <Input type="number" placeholder="GST%" value={l.gstPct} onChange={(e) => setLines((p) => p.map((x, i) => (i === idx ? { ...x, gstPct: Number(e.target.value) } : x)))} className="h-8" />
+                    <Button type="button" variant="ghost" size="sm" className="h-8 text-red-500" onClick={() => setLines((p) => p.filter((_, i) => i !== idx))}><Trash2 className="h-3.5 w-3.5" /></Button>
+                  </div>
+                ))}
+                {lines.length > 0 && <div className="text-right font-bold text-sm">Total: ₹{estTotal.toLocaleString()}</div>}
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" size="sm">{editId ? "Update Bill" : "Save Bill"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

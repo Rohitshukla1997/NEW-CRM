@@ -5,15 +5,17 @@ import { Package, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type Item = { _id: string; code: string; name: string; hsnCode: string; unit: string; batchNo: string; mrp: number; purchaseRate: number; saleRate: number; gstPct: number; openingStock: number; currentStock: number };
-
 const EMPTY = { code: "", name: "", hsnCode: "", unit: "PCS", batchNo: "", mrp: 0, purchaseRate: 0, saleRate: 0, gstPct: 18, openingStock: 0 };
 
 export default function MargItemMasterPage() {
   const [rows, setRows] = useState<Item[]>([]);
   const [form, setForm] = useState(EMPTY);
   const [editId, setEditId] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/v1/marg/items");
@@ -25,6 +27,18 @@ export default function MargItemMasterPage() {
     load();
   }, [load]);
 
+  const openCreate = () => {
+    setEditId(null);
+    setForm(EMPTY);
+    setOpen(true);
+  };
+
+  const openEdit = (r: Item) => {
+    setEditId(r._id);
+    setForm({ code: r.code, name: r.name, hsnCode: r.hsnCode, unit: r.unit, batchNo: r.batchNo, mrp: r.mrp, purchaseRate: r.purchaseRate, saleRate: r.saleRate, gstPct: r.gstPct, openingStock: r.openingStock });
+    setOpen(true);
+  };
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const res = await fetch("/api/v1/marg/items", {
@@ -34,6 +48,7 @@ export default function MargItemMasterPage() {
     });
     if (!res.ok) return toast.error("Failed to save item");
     toast.success(editId ? "Item updated" : "Item added to inventory");
+    setOpen(false);
     setForm(EMPTY);
     setEditId(null);
     load();
@@ -46,64 +61,78 @@ export default function MargItemMasterPage() {
   };
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-900">4. Item Master (Inventory)</h1>
-        <p className="text-xs text-slate-500">Manage product catalog, HSN, MRP, Purchase/Sale rates, GST %, and live stock balances.</p>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-900">4. Item Master (Inventory)</h1>
+          <p className="text-xs text-slate-500">Manage product catalog, HSN, MRP, Purchase/Sale rates, GST %, and live stock.</p>
+        </div>
+        <Button size="sm" onClick={openCreate}>
+          <Plus className="h-4 w-4 mr-1.5" /> Add Item
+        </Button>
       </div>
 
-      <form onSubmit={submit} className="bg-white border border-slate-200 rounded-lg p-4 grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
-        <Input required placeholder="Item Name *" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Input placeholder="Item Code (auto)" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
-        <Input placeholder="HSN Code" value={form.hsnCode} onChange={(e) => setForm({ ...form, hsnCode: e.target.value })} />
-        <Input placeholder="Unit (PCS/BOX)" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} />
-        <Input placeholder="Batch No" value={form.batchNo} onChange={(e) => setForm({ ...form, batchNo: e.target.value })} />
-        <Input type="number" placeholder="MRP ₹" value={form.mrp || ""} onChange={(e) => setForm({ ...form, mrp: Number(e.target.value) })} />
-        <Input type="number" placeholder="Purchase Rate ₹" value={form.purchaseRate || ""} onChange={(e) => setForm({ ...form, purchaseRate: Number(e.target.value) })} />
-        <Input type="number" placeholder="Sale Rate ₹" value={form.saleRate || ""} onChange={(e) => setForm({ ...form, saleRate: Number(e.target.value) })} />
-        <Input type="number" placeholder="GST %" value={form.gstPct} onChange={(e) => setForm({ ...form, gstPct: Number(e.target.value) })} />
-        <Input type="number" placeholder="Opening Stock" value={form.openingStock || ""} onChange={(e) => setForm({ ...form, openingStock: Number(e.target.value) })} />
-        <div className="col-span-2 sm:col-span-5 flex gap-2">
-          <Button type="submit" size="sm"><Plus className="h-3.5 w-3.5 mr-1" /> {editId ? "Update Item" : "Add Item"}</Button>
-          {editId && <Button type="button" variant="outline" size="sm" onClick={() => { setEditId(null); setForm(EMPTY); }}>Cancel</Button>}
-        </div>
-      </form>
-
-      <div className="bg-white border border-slate-200 rounded-lg p-4 overflow-x-auto">
+      <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <table className="w-full text-xs">
-          <thead>
-            <tr className="border-b text-left text-slate-500">
-              <th className="py-2 pr-2">Code</th>
-              <th className="py-2 pr-2">Item Name</th>
-              <th className="py-2 pr-2">HSN / Batch</th>
-              <th className="py-2 pr-2">Pur. Rate</th>
-              <th className="py-2 pr-2">Sale Rate</th>
-              <th className="py-2 pr-2">GST</th>
-              <th className="py-2 pr-2">Current Stock</th>
-              <th className="py-2">Actions</th>
+          <thead className="bg-slate-50 border-b text-left text-slate-600">
+            <tr>
+              <th className="py-2.5 px-3">Code</th>
+              <th className="py-2.5 px-3">Item Name</th>
+              <th className="py-2.5 px-3">HSN / Batch</th>
+              <th className="py-2.5 px-3">Pur. Rate</th>
+              <th className="py-2.5 px-3">Sale Rate</th>
+              <th className="py-2.5 px-3">GST</th>
+              <th className="py-2.5 px-3">Stock</th>
+              <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {rows.length === 0 ? (
-              <tr><td colSpan={8} className="py-6 text-center text-slate-400">No items in inventory yet.</td></tr>
+              <tr><td colSpan={8} className="py-8 text-center text-slate-400">No items yet. Click Add Item to create one.</td></tr>
             ) : rows.map((r) => (
-              <tr key={r._id}>
-                <td className="py-2 pr-2 font-mono">{r.code}</td>
-                <td className="py-2 pr-2 font-medium text-slate-900 flex items-center gap-1.5"><Package className="h-3.5 w-3.5 text-slate-400" /> {r.name}</td>
-                <td className="py-2 pr-2 text-slate-500">{r.hsnCode || "—"} {r.batchNo ? `· ${r.batchNo}` : ""}</td>
-                <td className="py-2 pr-2">₹{r.purchaseRate.toLocaleString()}</td>
-                <td className="py-2 pr-2 font-semibold">₹{r.saleRate.toLocaleString()}</td>
-                <td className="py-2 pr-2">{r.gstPct}%</td>
-                <td className={`py-2 pr-2 font-bold ${r.currentStock <= 0 ? "text-red-600" : "text-emerald-700"}`}>{r.currentStock} {r.unit}</td>
-                <td className="py-2 flex gap-2">
-                  <button onClick={() => { setEditId(r._id); setForm({ code: r.code, name: r.name, hsnCode: r.hsnCode, unit: r.unit, batchNo: r.batchNo, mrp: r.mrp, purchaseRate: r.purchaseRate, saleRate: r.saleRate, gstPct: r.gstPct, openingStock: r.openingStock }); }} className="text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
-                  <button onClick={() => remove(r._id)} className="text-red-500"><Trash2 className="h-3.5 w-3.5" /></button>
+              <tr key={r._id} className="hover:bg-slate-50">
+                <td className="py-2.5 px-3 font-mono">{r.code}</td>
+                <td className="py-2.5 px-3 font-medium text-slate-900 flex items-center gap-1.5"><Package className="h-3.5 w-3.5 text-slate-400" /> {r.name}</td>
+                <td className="py-2.5 px-3 text-slate-500">{r.hsnCode || "—"} {r.batchNo ? `· ${r.batchNo}` : ""}</td>
+                <td className="py-2.5 px-3">₹{r.purchaseRate.toLocaleString()}</td>
+                <td className="py-2.5 px-3 font-semibold">₹{r.saleRate.toLocaleString()}</td>
+                <td className="py-2.5 px-3">{r.gstPct}%</td>
+                <td className={`py-2.5 px-3 font-bold ${r.currentStock <= 0 ? "text-red-600" : "text-emerald-700"}`}>{r.currentStock} {r.unit}</td>
+                <td className="py-2.5 px-3 text-right">
+                  <div className="inline-flex gap-1.5">
+                    <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => openEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>
+                    <Button variant="outline" size="sm" className="h-7 px-2 text-red-600 hover:text-red-700" onClick={() => remove(r._id)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                  </div>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{editId ? "Edit Item" : "Add Item"}</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={submit} className="grid grid-cols-2 gap-3 text-xs">
+            <div><Label className="text-xs">Item Name *</Label><Input required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></div>
+            <div><Label className="text-xs">Item Code</Label><Input placeholder="Auto" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></div>
+            <div><Label className="text-xs">HSN Code</Label><Input value={form.hsnCode} onChange={(e) => setForm({ ...form, hsnCode: e.target.value })} /></div>
+            <div><Label className="text-xs">Unit</Label><Input value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} /></div>
+            <div><Label className="text-xs">Batch No</Label><Input value={form.batchNo} onChange={(e) => setForm({ ...form, batchNo: e.target.value })} /></div>
+            <div><Label className="text-xs">MRP ₹</Label><Input type="number" value={form.mrp || ""} onChange={(e) => setForm({ ...form, mrp: Number(e.target.value) })} /></div>
+            <div><Label className="text-xs">Purchase Rate ₹</Label><Input type="number" value={form.purchaseRate || ""} onChange={(e) => setForm({ ...form, purchaseRate: Number(e.target.value) })} /></div>
+            <div><Label className="text-xs">Sale Rate ₹</Label><Input type="number" value={form.saleRate || ""} onChange={(e) => setForm({ ...form, saleRate: Number(e.target.value) })} /></div>
+            <div><Label className="text-xs">GST %</Label><Input type="number" value={form.gstPct} onChange={(e) => setForm({ ...form, gstPct: Number(e.target.value) })} /></div>
+            <div><Label className="text-xs">Opening Stock</Label><Input type="number" value={form.openingStock || ""} onChange={(e) => setForm({ ...form, openingStock: Number(e.target.value) })} /></div>
+            <DialogFooter className="col-span-2 pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+              <Button type="submit" size="sm">{editId ? "Update" : "Save"}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
