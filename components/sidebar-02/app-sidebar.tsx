@@ -105,6 +105,7 @@ const allCrmRoutes: Route[] = [
       { id: "leads_generation", title: "Lead Generation", link: "/dashboard/leads" },
       { id: "leads_appointments", title: "Appointment Meeting", link: "/dashboard/leads/appointments" },
       { id: "leads_confirmations", title: "Client Confirmation", link: "/dashboard/leads/confirmations" },
+      { id: "leads_technicians", title: "Technician", link: "/dashboard/leads/technicians" },
       { id: "leads_social", title: "Connect Social Media", link: "/dashboard/leads/social" },
     ],
   },
@@ -126,6 +127,7 @@ const allCrmRoutes: Route[] = [
       { id: "marg_sales_book", title: "10. Sales Book", link: "/dashboard/deals/sales-book" },
       { id: "marg_returns", title: "11. Purchase & Sales Return", link: "/dashboard/deals/returns" },
       { id: "marg_contra", title: "12. Contra (Cash ↔ Bank)", link: "/dashboard/deals/contra" },
+      { id: "marg_proforma", title: "13. Proforma / Quotation", link: "/dashboard/deals/proforma" },
     ],
   },
   {
