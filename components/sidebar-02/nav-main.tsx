@@ -109,9 +109,17 @@ export function DashboardNavigation({ routes }: { routes: Route[] }) {
                   <CollapsibleContent>
                     <SidebarMenuSub className="border-slate-700/80 ml-4 mt-1 space-y-0.5">
                       {route.subs?.map((sub) => {
+                        const hasMoreSpecificMatch = route.subs?.some(
+                          (other) =>
+                            other.link !== sub.link &&
+                            other.link.startsWith(`${sub.link}/`) &&
+                            (pathname === other.link ||
+                              pathname.startsWith(`${other.link}/`))
+                        );
                         const subActive =
-                          pathname === sub.link ||
-                          pathname.startsWith(`${sub.link}/`);
+                          !hasMoreSpecificMatch &&
+                          (pathname === sub.link ||
+                            pathname.startsWith(`${sub.link}/`));
                         return (
                           <SidebarMenuSubItem key={sub.link}>
                             <SidebarMenuSubButton
@@ -120,8 +128,8 @@ export function DashboardNavigation({ routes }: { routes: Route[] }) {
                               className={cn(
                                 "rounded-lg px-3 py-2 text-xs font-medium transition-colors gap-2",
                                 subActive
-                                  ? "bg-sidebar-muted text-white hover:bg-sidebar-muted hover:text-white"
-                                  : "text-slate-400 hover:bg-sidebar-muted hover:text-white"
+                                  ? "bg-white text-slate-900 font-semibold hover:bg-white hover:text-slate-900"
+                                  : "text-slate-400 hover:bg-white/10 hover:text-white"
                               )}
                             >
                               {sub.icon && (

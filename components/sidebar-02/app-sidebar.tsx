@@ -61,7 +61,7 @@ const allCrmRoutes: Route[] = [
         icon: <Crown className="h-3.5 w-3.5" />,
         link: "/dashboard/superadmin/executives",
       },
-      {
+      {  
         id: "admin_setup",
         title: "Admin Setup",
         icon: <UserCog className="h-3.5 w-3.5" />,
@@ -93,12 +93,6 @@ const allCrmRoutes: Route[] = [
       },
     ],
   },
-  {
-    id: "policies",
-    title: "Policies & Simulator",
-    icon: <ShieldCheck className="h-4 w-4" />,
-    link: "/dashboard/policies",
-  },
 
   {
     id: "leads",
@@ -106,8 +100,11 @@ const allCrmRoutes: Route[] = [
     icon: <Target className="h-4 w-4" />,
     link: "/dashboard/leads",
     subs: [
-      { title: "All Leads", link: "/dashboard/leads" },
-      { title: "Deals Pipeline", link: "/dashboard/deals" },
+      { id: "leads_clients", title: "Client Information", link: "/dashboard/leads/clients" },
+      { id: "leads_generation", title: "Lead Generation", link: "/dashboard/leads" },
+      { id: "leads_appointments", title: "Appointment Meeting", link: "/dashboard/leads/appointments" },
+      { id: "leads_confirmations", title: "Client Confirmation", link: "/dashboard/leads/confirmations" },
+      { id: "leads_social", title: "Connect Social Media", link: "/dashboard/leads/social" },
     ],
   },
   {
@@ -124,15 +121,36 @@ const allCrmRoutes: Route[] = [
   },
   {
     id: "tasks",
-    title: "Tasks & QR",
+    title: "Task Management System",
     icon: <CheckSquare className="h-4 w-4" />,
-    link: "/dashboard/tasks",
+    link: "/dashboard/tasks/self",
+    subs: [
+      { title: "Self Task Assign", link: "/dashboard/tasks/self" },
+      { title: "Project Sections", link: "/dashboard/tasks/projects" },
+      { title: "GitHub Push/Pull Logs", link: "/dashboard/tasks/github" },
+      { title: "To-Do List", link: "/dashboard/tasks/todos" },
+    ],
   },
   {
     id: "orders",
     title: "Orders & Inventory",
     icon: <ShoppingCart className="h-4 w-4" />,
     link: "/dashboard/orders",
+    subs: [
+      { id: "orders_form_builder", title: "Form Builder", link: "/dashboard/orders/form-builder" },
+      { id: "orders_inventory_types", title: "Inventory Type", link: "/dashboard/orders/inventory-types" },
+      { id: "orders_product_list", title: "Product List", link: "/dashboard/orders" },
+      { id: "orders_product_billing", title: "Product Billing", link: "/dashboard/orders/billing" },
+      { id: "orders_defective", title: "Defective Inventory", link: "/dashboard/orders/defective" },
+      { id: "orders_product_types", title: "Product Type", link: "/dashboard/orders/product-types" },
+      { id: "orders_shopify", title: "Shopify Integration", link: "/dashboard/orders/shopify" },
+      { id: "orders_analytics", title: "Product Sales Analytics", link: "/dashboard/orders/analytics" },
+      { id: "orders_expenses", title: "Branch Expenses", link: "/dashboard/orders/expenses" },
+      { id: "orders_financial", title: "Financial Reports", link: "/dashboard/orders/financial-reports" },
+      { id: "orders_clients", title: "Client Information", link: "/dashboard/orders/clients" },
+      { id: "orders_vendors", title: "Vendor Management", link: "/dashboard/orders/vendors" },
+      { id: "orders_vendor_billing", title: "Purchase Orders / Billing", link: "/dashboard/orders/vendor-billing" },
+    ],
   },
   {
     id: "billing",
@@ -145,12 +163,6 @@ const allCrmRoutes: Route[] = [
     title: "Installations & Support",
     icon: <Wrench className="h-4 w-4" />,
     link: "/dashboard/support",
-  },
-  {
-    id: "hr",
-    title: "HRMS & Payroll",
-    icon: <UserCheck className="h-4 w-4" />,
-    link: "/dashboard/hr",
   },
   {
     id: "procurement",
@@ -195,6 +207,27 @@ const allCrmRoutes: Route[] = [
     link: "/dashboard/reports",
   },
   {
+    id: "hrms_v2",
+    title: "HRMS V2",
+    icon: <Layers className="h-4 w-4" />,
+    link: "/dashboard/hrms",
+    subs: [
+      { title: "HRMS Dashboard", link: "/dashboard/hrms" },
+      { title: "Manual Attendance", link: "/dashboard/hrms/attendance/manual" },
+      { title: "Attendance Management", link: "/dashboard/hrms/attendance" },
+      { title: "Attendance Policies V2", link: "/dashboard/hrms/attendance/policies" },
+      { title: "Employee Roster V2", link: "/dashboard/hrms/attendance/roster" },
+      { title: "Attendance Reports", link: "/dashboard/hrms/attendance/reports" },
+      { title: "Leave Management", link: "/dashboard/hrms/leaves" },
+      { title: "Leave Policies & Versioning", link: "/dashboard/hrms/leaves/policies" },
+      { title: "Holiday Calendar", link: "/dashboard/hrms/holidays" },
+      { title: "Salary Structure V2", link: "/dashboard/hrms/payroll/structures" },
+      { title: "Payroll Tracker V2", link: "/dashboard/hrms/payroll" },
+      { title: "Payslips", link: "/dashboard/hrms/payroll/payslips" },
+      { title: "HR Analytics", link: "/dashboard/hrms/analytics" },
+    ],
+  },
+  {
     id: "settings",
     title: "Settings",
     icon: <Settings className="h-4 w-4" />,
@@ -212,27 +245,62 @@ export function DashboardSidebar({ user }: { user?: SessionUser | null }) {
   const canAccessRouteId = (routeId: string) => {
     if (!user) return true;
     if (routeId === "overview") return true;
+    if (routeId === "hrms_v2") return true;
+    if (routeId === "tasks") return true;
+    if (routeId === "leads") return true;
+    if (routeId === "orders") return true;
     if (routeId === "managers" && (user.hierarchyLevel ?? 7) <= 4) return true;
     if (routeId === "members" && (user.hierarchyLevel ?? 7) <= 6) return true;
     return user.allowedModules?.includes(routeId) ?? false;
   };
 
-  const visibleRoutes = isSuperAdmin
-    ? allCrmRoutes
-    : user?.allowedModules?.length
+  const userLevel = Number(user?.hierarchyLevel ?? 7);
+  const isLevel4DeptHead = userLevel === 4;
+
+  const canAccessOrderSub = (subId?: string): boolean => {
+    if (!subId) return true;
+    if (subId === "orders_form_builder" || subId === "orders_inventory_types") return userLevel === 0;
+    if (subId === "orders_shopify") return userLevel === 3 || userLevel === 4;
+    if (subId === "orders_analytics" || subId === "orders_expenses" || subId === "orders_financial") return userLevel <= 4;
+    if (subId === "orders_clients") return userLevel <= 6;
+    if (subId === "orders_vendors" || subId === "orders_vendor_billing") return userLevel <= 5;
+    return true;
+  };
+
+  const filterScopedSubs = (route: Route): Route => {
+    if (route.id === "leads" && route.subs) {
+      return {
+        ...route,
+        subs: route.subs.filter((sub) => sub.id !== "leads_social" || isLevel4DeptHead),
+      };
+    }
+    if (route.id === "orders" && route.subs) {
+      return {
+        ...route,
+        subs: route.subs.filter((sub) => canAccessOrderSub(sub.id)),
+      };
+    }
+    return route;
+  };
+
+  const visibleRoutes = (
+    isSuperAdmin
       ? allCrmRoutes
-          .map((route) => {
-            if (route.id === "master_setup" && route.subs) {
-              const filteredSubs = route.subs.filter(
-                (sub) => sub.id && canAccessRouteId(sub.id),
-              );
-              if (filteredSubs.length === 0) return null;
-              return { ...route, subs: filteredSubs };
-            }
-            return canAccessRouteId(route.id) ? route : null;
-          })
-          .filter((r): r is Route => r !== null)
-      : allCrmRoutes;
+      : user?.allowedModules?.length
+        ? allCrmRoutes
+            .map((route) => {
+              if (route.id === "master_setup" && route.subs) {
+                const filteredSubs = route.subs.filter(
+                  (sub) => sub.id && canAccessRouteId(sub.id),
+                );
+                if (filteredSubs.length === 0) return null;
+                return { ...route, subs: filteredSubs };
+              }
+              return canAccessRouteId(route.id) ? route : null;
+            })
+            .filter((r): r is Route => r !== null)
+        : allCrmRoutes
+  ).map(filterScopedSubs);
 
   return (
     <Sidebar
