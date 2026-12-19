@@ -5,8 +5,39 @@ import type { SessionUser } from "@/types/auth.types";
 
 const SessionUserContext = createContext<SessionUser | null>(null);
 
-/** Refresh the 15m access token silently every 12 minutes while the tab is open. */
-const REFRESH_INTERVAL_MS = 1000 * 60 * 12;
+/** Refresh the 15m access token every 10 minutes while the tab is open. */
+const REFRESH_INTERVAL_MS = 1000 * 60 * 10;
+
+// Shared across StrictMode double-mounts so we never trigger parallel refresh rotation.
+let inFlightRefresh: Promise<boolean> | null = null;
+let lastRefreshAt = 0;
+
+async function silentRefresh(force = false): Promise<boolean> {
+  if (!force && Date.now() - lastRefreshAt < 1000 * 30) {
+    return true;
+  }
+  if (inFlightRefresh) return inFlightRefresh;
+
+  inFlightRefresh = (async () => {
+    try {
+      const res = await fetch("/api/v1/auth/refresh", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (res.ok) {
+        lastRefreshAt = Date.now();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    } finally {
+      inFlightRefresh = null;
+    }
+  })();
+
+  return inFlightRefresh;
+}
 
 /** Provided once by the dashboard layout, from the session read on the server. */
 export function SessionUserProvider({
@@ -17,39 +48,35 @@ export function SessionUserProvider({
   children: ReactNode;
 }) {
   useEffect(() => {
-    let cancelled = false;
-    let lastRefresh = Date.now();
+    // Refresh immediately on mount (if not refreshed in the last 30s) so HMR
+    // reloads and navigations never restart the timer past the 15m access TTL.
+    void silentRefresh();
 
-    const silentRefresh = async () => {
-      if (cancelled) return;
-      try {
-        const res = await fetch("/api/v1/auth/refresh", {
-          method: "POST",
-          credentials: "same-origin",
-        });
-        if (res.ok) {
-          lastRefresh = Date.now();
-        }
-      } catch {
-        // Ignore transient network errors; next tick/visibility event will retry
-      }
-    };
+    const interval = window.setInterval(() => {
+      void silentRefresh(true);
+    }, REFRESH_INTERVAL_MS);
 
-    const interval = window.setInterval(silentRefresh, REFRESH_INTERVAL_MS);
     const onVisibility = () => {
       if (
         document.visibilityState === "visible" &&
-        Date.now() - lastRefresh > REFRESH_INTERVAL_MS
+        Date.now() - lastRefreshAt > REFRESH_INTERVAL_MS
       ) {
-        void silentRefresh();
+        void silentRefresh(true);
       }
     };
+    const onFocus = () => {
+      if (Date.now() - lastRefreshAt > REFRESH_INTERVAL_MS) {
+        void silentRefresh(true);
+      }
+    };
+
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
 
     return () => {
-      cancelled = true;
       window.clearInterval(interval);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
