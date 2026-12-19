@@ -33,7 +33,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { DataTableColumnHeader } from "@/components/ui/data-table-column-header";
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { useDataTable } from "@/hooks/use-data-table";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 type MemberTier = "MANAGER" | "TEAM_LEAD" | "STAFF";
 
@@ -173,18 +173,10 @@ function TreeNodeCard({
 
 export default function MemberManagementPage() {
   const queryClient = useQueryClient();
-  const [me, setMe] = useState<SessionUser | null>(null);
+  const me = useSessionUser();
   const [activeTab, setActiveTab] = useState<"table" | "tree">("table");
   const [tierFilter, setTierFilter] = useState<"ALL" | "TEAM_LEAD" | "STAFF">("ALL");
 
-  useEffect(() => {
-    fetch("/api/v1/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { user?: SessionUser } | null) => {
-        if (json?.user) setMe(json.user);
-      })
-      .catch(() => {});
-  }, []);
 
   const actorLevel = me?.hierarchyLevel ?? 0;
   const canProvision = actorLevel <= 5;

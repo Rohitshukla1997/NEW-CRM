@@ -7,6 +7,8 @@ export interface IUser {
   name: string;
   email: string;
   passwordHash: string;
+  /** AES-encrypted copy for SuperAdmin credential reveal; never selected by default. */
+  passwordEncrypted?: string;
   roleCode: string;
   roleTitle: string;
   department: DepartmentCode;
@@ -33,6 +35,7 @@ const UserSchema = new Schema<IUser>(
     name: { type: String, required: true, trim: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     passwordHash: { type: String, required: true },
+    passwordEncrypted: { type: String, default: "", select: false },
     roleCode: { type: String, required: true, uppercase: true, trim: true },
     roleTitle: { type: String, required: true, trim: true },
     department: { type: String, required: true },
@@ -54,7 +57,11 @@ const UserSchema = new Schema<IUser>(
 );
 
 export function getUserModel(conn: Connection): Model<IUser> {
-  if (conn.models.User && !conn.models.User.schema.path("employeeId")) {
+  if (
+    conn.models.User &&
+    (!conn.models.User.schema.path("employeeId") ||
+      !conn.models.User.schema.path("passwordEncrypted"))
+  ) {
     conn.deleteModel("User");
   }
   return (conn.models.User as Model<IUser>) || conn.model<IUser>("User", UserSchema);

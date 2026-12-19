@@ -1,11 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, FileSearch, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
-import type { SessionUser } from "@/types/auth.types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
@@ -20,6 +19,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { DataTableColumnHeader } from "@/components/ui/data-table-column-header";
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { useDataTable } from "@/hooks/use-data-table";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface AuditRow {
   _id: string;
@@ -61,21 +61,13 @@ const LEVEL_NAMES: Record<number, string> = {
 };
 
 export default function AuditLogsPage() {
-  const [me, setMe] = useState<SessionUser | null>(null);
+  const me = useSessionUser();
   const [decisionFilter, setDecisionFilter] = useState<string>("ALL");
   const [selectedByLevel, setSelectedByLevel] = useState<Record<number, string>>({});
   const [searchByLevel, setSearchByLevel] = useState<Record<number, string>>({});
   const [selectedEvent, setSelectedEvent] = useState<AuditRow | null>(null);
   const noopFetchNext = () => {};
 
-  useEffect(() => {
-    fetch("/api/v1/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { user?: SessionUser } | null) => {
-        if (json?.user) setMe(json.user);
-      })
-      .catch(() => {});
-  }, []);
 
   const actorLevel = me?.hierarchyLevel ?? 0;
 

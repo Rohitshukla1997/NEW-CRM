@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { randomUUID } from "crypto";
+import { headers } from "next/headers";
 import { getSessionUser } from "@/lib/auth/session";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { getAuditEventModel } from "@/models/AuditEvent";
@@ -86,6 +87,40 @@ export function evaluatePolicy(
   return { allowed: true, reason: `Authorized for ${user.roleCode}` };
 }
 
+/**
+ * Evaluate the policy for a user and write the audit event. Shared by API
+ * routes and server components so both paths are authorized and audited alike.
+ */
+async function authorizeAndAudit(
+  user: SessionUser,
+  ctx: PolicyEvaluationContext,
+  correlationId: string,
+  ip: string
+): Promise<PolicyDecision> {
+  const decision = evaluatePolicy(user, ctx);
+
+  try {
+    const conn = await getCoreConnection();
+    const AuditEvent = getAuditEventModel(conn);
+    await AuditEvent.create({
+      tenantId: user.tenantId,
+      actorId: user.id,
+      actorEmail: user.email,
+      action: ctx.action,
+      resourceType: ctx.resourceType,
+      resourceId: ctx.resourceId ?? "",
+      decision: decision.allowed ? "ALLOW" : "DENY",
+      reason: decision.reason,
+      correlationId,
+      ip,
+    });
+  } catch {
+    // Do not crash request if audit write fails transiently
+  }
+
+  return decision;
+}
+
 export async function guardApiRoute(
   req: NextRequest,
   ctx: PolicyEvaluationContext
@@ -106,26 +141,12 @@ export async function guardApiRoute(
     };
   }
 
-  const decision = evaluatePolicy(user, ctx);
-
-  try {
-    const conn = await getCoreConnection();
-    const AuditEvent = getAuditEventModel(conn);
-    await AuditEvent.create({
-      tenantId: user.tenantId,
-      actorId: user.id,
-      actorEmail: user.email,
-      action: ctx.action,
-      resourceType: ctx.resourceType,
-      resourceId: ctx.resourceId ?? "",
-      decision: decision.allowed ? "ALLOW" : "DENY",
-      reason: decision.reason,
-      correlationId,
-      ip: req.headers.get("x-forwarded-for") ?? "",
-    });
-  } catch {
-    // Do not crash request if audit write fails transiently
-  }
+  const decision = await authorizeAndAudit(
+    user,
+    ctx,
+    correlationId,
+    req.headers.get("x-forwarded-for") ?? ""
+  );
 
   if (!decision.allowed) {
     return {
@@ -138,4 +159,25 @@ export async function guardApiRoute(
   }
 
   return { ok: true, user, correlationId };
+}
+
+/**
+ * Server-component counterpart of guardApiRoute: same session read, policy
+ * evaluation and audit event, returning a plain result instead of a Response.
+ */
+export async function guardServerRender(
+  ctx: PolicyEvaluationContext
+): Promise<
+  | { ok: true; user: SessionUser }
+  | { ok: false; status: 401 | 403; reason: string }
+> {
+  const user = await getSessionUser();
+  if (!user) return { ok: false, status: 401, reason: "Unauthorized" };
+
+  const ip = (await headers()).get("x-forwarded-for") ?? "";
+  const decision = await authorizeAndAudit(user, ctx, randomUUID(), ip);
+  if (!decision.allowed) {
+    return { ok: false, status: 403, reason: decision.reason };
+  }
+  return { ok: true, user };
 }

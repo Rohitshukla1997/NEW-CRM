@@ -10,8 +10,18 @@ import {
   type SortingState,
   type VisibilityState,
 } from "@tanstack/react-table";
-import { useState, type ReactNode } from "react";
-import { Search } from "lucide-react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
+import { RotateCcw, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -41,6 +51,81 @@ interface DataTableProps<TData, TValue> {
   toolbarActions?: ReactNode;
   ariaLabel?: string;
   onRowClick?: (row: TData) => void;
+  /** Draw vertical borders between cells (grid look). */
+  bordered?: boolean;
+  /** Let users drag header edges to resize columns (Excel-style). Default true. */
+  resizable?: boolean;
+  /** When set, column widths are remembered in localStorage under this key. */
+  storageKey?: string;
+}
+
+type ColumnWidths = Record<string, number>;
+
+const MIN_COLUMN_WIDTH = 60;
+const FALLBACK_COLUMN_WIDTH = 150;
+const KEYBOARD_STEP = 10;
+const WIDTHS_EVENT = "novacrm:column-widths";
+
+function subscribeToWidths(callback: () => void) {
+  window.addEventListener(WIDTHS_EVENT, callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    window.removeEventListener(WIDTHS_EVENT, callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function parseWidths(raw: string | null): ColumnWidths {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: ColumnWidths = {};
+    for (const [id, value] of Object.entries(parsed)) {
+      if (typeof value === "number" && value >= MIN_COLUMN_WIDTH) out[id] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Column widths: a live draft while dragging, committed to localStorage
+ * (when a key is given) on release. Read through useSyncExternalStore so the
+ * server render and first client render agree (both start at auto widths).
+ */
+function useColumnWidths(storageKey?: string) {
+  const key = storageKey ? `${storageKey}:column-widths` : null;
+  const stored = useSyncExternalStore(
+    subscribeToWidths,
+    () => (key ? localStorage.getItem(key) : null),
+    () => null
+  );
+  const storedWidths = useMemo(() => parseWidths(stored), [stored]);
+  const [draft, setDraft] = useState<ColumnWidths | null>(null);
+
+  const commit = useCallback(
+    (next: ColumnWidths) => {
+      if (!key) {
+        setDraft(next);
+        return;
+      }
+      try {
+        if (Object.keys(next).length === 0) localStorage.removeItem(key);
+        else localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        // Storage full or blocked: keep the widths for this session only.
+        setDraft(next);
+        return;
+      }
+      setDraft(null);
+      window.dispatchEvent(new Event(WIDTHS_EVENT));
+    },
+    [key]
+  );
+
+  return { widths: draft ?? storedWidths, setDraft, commit };
 }
 
 export function DataTable<TData, TValue>({
@@ -59,8 +144,13 @@ export function DataTable<TData, TValue>({
   toolbarActions,
   ariaLabel = "CRM records table",
   onRowClick,
+  bordered = false,
+  resizable = true,
+  storageKey,
 }: DataTableProps<TData, TValue>) {
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
+  const { widths, setDraft, commit } = useColumnWidths(storageKey);
+  const tableRef = useRef<HTMLTableElement>(null);
 
   const resolvedPageCount =
     pageCount ??
@@ -85,6 +175,109 @@ export function DataTable<TData, TValue>({
     getCoreRowModel: getCoreRowModel(),
   });
 
+  const visibleColumnIds = table.getVisibleLeafColumns().map((c) => c.id);
+  // Until the user resizes something, the table keeps its natural auto layout.
+  const isSized = resizable && Object.keys(widths).length > 0;
+  const widthOf = (id: string) => widths[id] ?? FALLBACK_COLUMN_WIDTH;
+  const totalWidth = visibleColumnIds.reduce((sum, id) => sum + widthOf(id), 0);
+
+  /** Current on-screen width of every visible header, keyed by column id. */
+  const measureHeaders = (): ColumnWidths => {
+    const measured: ColumnWidths = {};
+    tableRef.current
+      ?.querySelectorAll<HTMLTableCellElement>("thead th[data-column-id]")
+      .forEach((th) => {
+        measured[th.dataset.columnId!] = Math.round(th.getBoundingClientRect().width);
+      });
+    return measured;
+  };
+
+  /** Freeze every column at its current width so one column can change alone. */
+  const baseWidths = (): ColumnWidths => ({ ...measureHeaders(), ...widths });
+
+  const startResize = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    columnId: string
+  ) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    const base = baseWidths();
+    const startX = event.clientX;
+    const startWidth = base[columnId] ?? FALLBACK_COLUMN_WIDTH;
+    let latest = base;
+    setDraft(base);
+
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (e: PointerEvent) => {
+      const next = Math.max(
+        MIN_COLUMN_WIDTH,
+        Math.round(startWidth + e.clientX - startX)
+      );
+      latest = { ...latest, [columnId]: next };
+      setDraft(latest);
+    };
+    const onEnd = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onEnd);
+      handle.removeEventListener("pointercancel", onEnd);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      commit(latest);
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onEnd);
+    handle.addEventListener("pointercancel", onEnd);
+  };
+
+  /** Excel-style double-click: fit the column to its widest content. */
+  const autoFit = (columnId: string) => {
+    const root = tableRef.current;
+    if (!root) return;
+    let widest = MIN_COLUMN_WIDTH;
+    root
+      .querySelectorAll<HTMLElement>(`[data-column-id="${CSS.escape(columnId)}"]`)
+      .forEach((cell) => {
+        const content = cell.querySelector<HTMLElement>("[data-cell-content]");
+        if (!content) return;
+        const style = getComputedStyle(cell);
+        const padding =
+          parseFloat(style.paddingLeft) +
+          parseFloat(style.paddingRight) +
+          parseFloat(style.borderRightWidth || "0");
+        const previous = content.style.width;
+        content.style.width = "max-content";
+        const needed = content.getBoundingClientRect().width + padding;
+        content.style.width = previous;
+        widest = Math.max(widest, Math.ceil(needed) + 12);
+      });
+    commit({ ...baseWidths(), [columnId]: widest });
+  };
+
+  const nudge = (event: ReactKeyboardEvent<HTMLDivElement>, columnId: string) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const base = baseWidths();
+    const delta = event.key === "ArrowRight" ? KEYBOARD_STEP : -KEYBOARD_STEP;
+    commit({
+      ...base,
+      [columnId]: Math.max(
+        MIN_COLUMN_WIDTH,
+        (base[columnId] ?? FALLBACK_COLUMN_WIDTH) + delta
+      ),
+    });
+  };
+
+  const cellBorder = bordered
+    ? " border-r border-slate-200 last:border-r-0"
+    : "";
+  const sizedCell = isSized ? " overflow-hidden text-ellipsis" : "";
+
   return (
     <div className="bg-white border border-slate-200/80 shadow-2xs rounded-xl overflow-hidden">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 border-b border-slate-100">
@@ -105,6 +298,18 @@ export function DataTable<TData, TValue>({
 
         <div className="flex items-center gap-2 self-end sm:self-auto">
           {toolbarActions}
+          {isSized && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => commit({})}
+              className="h-9 text-xs"
+            >
+              <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+              Reset widths
+            </Button>
+          )}
           <DataTableViewOptions table={table} />
         </div>
       </div>
@@ -115,20 +320,61 @@ export function DataTable<TData, TValue>({
         aria-label={ariaLabel}
         className="overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2874f0]"
       >
-        <Table>
-          <TableHeader className="bg-slate-50/80">
+        <Table
+          ref={tableRef}
+          style={
+            isSized
+              ? { tableLayout: "fixed", width: totalWidth, minWidth: totalWidth }
+              : undefined
+          }
+        >
+          <TableHeader
+            className={`bg-slate-50/80${bordered ? " [&_tr]:border-slate-200" : ""}`}
+          >
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id} className="hover:bg-transparent">
-                {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id} className="whitespace-nowrap">
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext()
-                        )}
-                  </TableHead>
-                ))}
+                {headerGroup.headers.map((header) => {
+                  const columnId = header.column.id;
+                  const label =
+                    typeof header.column.columnDef.header === "string"
+                      ? header.column.columnDef.header
+                      : columnId;
+                  return (
+                    <TableHead
+                      key={header.id}
+                      data-column-id={columnId}
+                      style={isSized ? { width: widthOf(columnId) } : undefined}
+                      className={`relative whitespace-nowrap${cellBorder}${sizedCell}`}
+                    >
+                      <div data-cell-content className="min-w-0">
+                        {header.isPlaceholder
+                          ? null
+                          : flexRender(
+                              header.column.columnDef.header,
+                              header.getContext()
+                            )}
+                      </div>
+                      {resizable && (
+                        <div
+                          role="separator"
+                          aria-orientation="vertical"
+                          aria-label={`Resize ${label} column`}
+                          aria-valuenow={isSized ? widthOf(columnId) : undefined}
+                          aria-valuemin={MIN_COLUMN_WIDTH}
+                          tabIndex={0}
+                          title="Drag to resize, double-click to fit"
+                          onPointerDown={(e) => startResize(e, columnId)}
+                          onDoubleClick={() => autoFit(columnId)}
+                          onKeyDown={(e) => nudge(e, columnId)}
+                          onClick={(e) => e.stopPropagation()}
+                          className="group/resize absolute right-0 top-0 z-10 flex h-full w-2 cursor-col-resize touch-none select-none justify-center focus:outline-none"
+                        >
+                          <span className="h-full w-0.5 bg-transparent group-focus-visible/resize:bg-[#2874f0]" />
+                        </div>
+                      )}
+                    </TableHead>
+                  );
+                })}
               </TableRow>
             ))}
           </TableHeader>
@@ -137,8 +383,11 @@ export function DataTable<TData, TValue>({
               Array.from({ length: Math.min(pagination.pageSize, 6) }).map(
                 (_, idx) => (
                   <TableRow key={`skeleton-${idx}`}>
-                    {columns.map((_, colIdx) => (
-                      <TableCell key={`skeleton-cell-${idx}-${colIdx}`}>
+                    {visibleColumnIds.map((columnId) => (
+                      <TableCell
+                        key={`skeleton-cell-${idx}-${columnId}`}
+                        className={`${cellBorder}${sizedCell}`.trim()}
+                      >
                         <Skeleton className="h-4 w-full max-w-[140px]" />
                       </TableCell>
                     ))}
@@ -157,11 +406,17 @@ export function DataTable<TData, TValue>({
                   }
                 >
                   {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} className="whitespace-nowrap">
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext()
-                      )}
+                    <TableCell
+                      key={cell.id}
+                      data-column-id={cell.column.id}
+                      className={`whitespace-nowrap${cellBorder}${sizedCell}`}
+                    >
+                      <div data-cell-content className="min-w-0">
+                        {flexRender(
+                          cell.column.columnDef.cell,
+                          cell.getContext()
+                        )}
+                      </div>
                     </TableCell>
                   ))}
                 </TableRow>
@@ -169,7 +424,7 @@ export function DataTable<TData, TValue>({
             ) : (
               <TableRow>
                 <TableCell
-                  colSpan={columns.length}
+                  colSpan={visibleColumnIds.length || columns.length}
                   className="h-28 text-center text-sm text-slate-500"
                 >
                   No matching records found.

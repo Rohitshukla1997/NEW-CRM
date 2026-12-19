@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { fetchFlatOrgUnits } from "@/lib/hrms/org-options";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface RosterEmployee {
   _id: string;
@@ -80,15 +80,8 @@ export default function EmployeeRosterPage() {
   );
   const [effectiveTo, setEffectiveTo] = useState("");
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed");
-      return res.json();
-    },
-  });
-  const actor = meData?.user;
+  const sessionUser = useSessionUser();
+  const actor = sessionUser;
   const canAssign = (actor?.hierarchyLevel ?? 7) <= 5;
 
   const { data: orgRes } = useQuery<{ units: OrgUnitOption[] }>({

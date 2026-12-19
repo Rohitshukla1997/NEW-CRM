@@ -26,7 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface PayrollTrackRow {
   _id: string;
@@ -90,15 +90,8 @@ export default function PayrollTrackerV2Page() {
   const [penaltyRupees, setPenaltyRupees] = useState("0");
   const [overrideReason, setOverrideReason] = useState("");
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed");
-      return res.json();
-    },
-  });
-  const actor = meData?.user;
+  const sessionUser = useSessionUser();
+  const actor = sessionUser;
 
   const { data: tracksRes, isLoading, error } = useQuery<{
     tracks: PayrollTrackRow[];
