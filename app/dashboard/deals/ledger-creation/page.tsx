@@ -8,8 +8,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-type Ledger = { _id: string; name: string; group: "SUNDRY_DEBTOR" | "SUNDRY_CREDITOR"; mobile: string; email: string; gstin: string; address: string; city: string; creditLimit: number; openingBalance: number; openingType: "DR" | "CR" };
-const EMPTY = { name: "", group: "SUNDRY_DEBTOR" as "SUNDRY_DEBTOR" | "SUNDRY_CREDITOR", mobile: "", email: "", gstin: "", address: "", city: "", creditLimit: 0, openingBalance: 0, openingType: "DR" as "DR" | "CR" };
+type Ledger = { _id: string; name: string; group: "SUNDRY_DEBTOR" | "SUNDRY_CREDITOR"; mobile: string; email: string; gstin: string; address: string; city: string; creditLimit: number };
+const EMPTY = { name: "", group: "SUNDRY_DEBTOR" as "SUNDRY_DEBTOR" | "SUNDRY_CREDITOR", mobile: "", email: "", gstin: "", address: "", city: "", creditLimit: 0 };
 
 export default function MargLedgerCreationPage() {
   const [rows, setRows] = useState<Ledger[]>([]);
@@ -35,7 +35,7 @@ export default function MargLedgerCreationPage() {
 
   const openEdit = (r: Ledger) => {
     setEditId(r._id);
-    setForm({ name: r.name, group: r.group, mobile: r.mobile, email: r.email, gstin: r.gstin, address: r.address, city: r.city, creditLimit: r.creditLimit, openingBalance: r.openingBalance, openingType: r.openingType });
+    setForm({ name: r.name, group: r.group, mobile: r.mobile, email: r.email, gstin: r.gstin, address: r.address, city: r.city, creditLimit: r.creditLimit });
     setOpen(true);
   };
 
@@ -80,20 +80,18 @@ export default function MargLedgerCreationPage() {
               <th className="py-2.5 px-3">Group</th>
               <th className="py-2.5 px-3">Mobile / City</th>
               <th className="py-2.5 px-3">GSTIN</th>
-              <th className="py-2.5 px-3">Opening Bal</th>
               <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {rows.length === 0 ? (
-              <tr><td colSpan={6} className="py-8 text-center text-slate-400">No ledgers yet. Click Add Ledger to create one.</td></tr>
+              <tr><td colSpan={5} className="py-8 text-center text-slate-400">No ledgers yet. Click Add Ledger to create one.</td></tr>
             ) : rows.map((r) => (
               <tr key={r._id} className="hover:bg-slate-50">
                 <td className="py-2.5 px-3 font-medium text-slate-900 flex items-center gap-1.5"><Users className="h-3.5 w-3.5 text-slate-400" /> {r.name}</td>
                 <td className="py-2.5 px-3"><span className="px-2 py-0.5 rounded bg-slate-100 text-[10px]">{r.group === "SUNDRY_DEBTOR" ? "Customer (Debtor)" : "Supplier (Creditor)"}</span></td>
                 <td className="py-2.5 px-3 text-slate-500">{r.mobile || "—"} {r.city ? `· ${r.city}` : ""}</td>
                 <td className="py-2.5 px-3 font-mono">{r.gstin || "—"}</td>
-                <td className="py-2.5 px-3 font-semibold">₹{r.openingBalance.toLocaleString()} {r.openingType}</td>
                 <td className="py-2.5 px-3 text-right">
                   <div className="inline-flex gap-1.5">
                     <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => openEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>
@@ -125,14 +123,6 @@ export default function MargLedgerCreationPage() {
             <div><Label className="text-xs">GSTIN</Label><Input value={form.gstin} onChange={(e) => setForm({ ...form, gstin: e.target.value })} /></div>
             <div><Label className="text-xs">City</Label><Input value={form.city} onChange={(e) => setForm({ ...form, city: e.target.value })} /></div>
             <div className="col-span-2"><Label className="text-xs">Address</Label><Input value={form.address} onChange={(e) => setForm({ ...form, address: e.target.value })} /></div>
-            <div><Label className="text-xs">Opening Balance ₹</Label><Input type="number" value={form.openingBalance || ""} onChange={(e) => setForm({ ...form, openingBalance: Number(e.target.value) })} /></div>
-            <div>
-              <Label className="text-xs">Opening Type</Label>
-              <select value={form.openingType} onChange={(e) => setForm({ ...form, openingType: e.target.value as "DR" | "CR" })} className="w-full h-9 border rounded px-2 bg-white">
-                <option value="DR">Dr (Receivable)</option>
-                <option value="CR">Cr (Payable)</option>
-              </select>
-            </div>
             <DialogFooter className="col-span-2 pt-2">
               <Button type="button" variant="outline" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
               <Button type="submit" size="sm">{editId ? "Update" : "Save"}</Button>
