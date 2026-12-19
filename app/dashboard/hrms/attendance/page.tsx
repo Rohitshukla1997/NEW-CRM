@@ -40,7 +40,7 @@ import { DataTableColumnHeader } from "@/components/ui/data-table-column-header"
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { useDataTable } from "@/hooks/use-data-table";
 import { fetchFlatOrgUnits } from "@/lib/hrms/org-options";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface AttendanceRow {
   _id: string;
@@ -186,15 +186,8 @@ export default function AttendanceManagementPage() {
   const [cOut, setCOut] = useState("18:30");
   const [cReason, setCReason] = useState("");
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed");
-      return res.json();
-    },
-  });
-  const actor = meData?.user;
+  const sessionUser = useSessionUser();
+  const actor = sessionUser;
   const canMark = (actor?.hierarchyLevel ?? 7) <= 6;
 
   const { data: orgRes } = useQuery<{ units: OrgUnitOption[] }>({

@@ -4,8 +4,8 @@ import { z } from "zod";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
 import { guardApiRoute } from "@/lib/auth/policy";
-
-const MAX_DIRECTORS = 5;
+import { decryptSecret, encryptSecret } from "@/lib/crm/pipeline-scope";
+import { listDirectors } from "@/lib/superadmin/directors";
 
 const DIRECTOR_MODULES = [
   "overview",
@@ -38,6 +38,24 @@ const CreateDirectorSchema = z.object({
   roleTitle: z.string().min(2).optional(),
 });
 
+/** Max rows per bulk import request; each row needs a bcrypt hash. */
+const BULK_IMPORT_MAX_ROWS = 200;
+
+const BulkImportSchema = z.object({
+  kind: z.literal("bulk_import"),
+  rows: z
+    .array(z.unknown())
+    .min(1, "No rows to import")
+    .max(BULK_IMPORT_MAX_ROWS, `At most ${BULK_IMPORT_MAX_ROWS} rows per import`),
+});
+
+export type BulkImportRowResult = {
+  row: number;
+  email: string;
+  status: "created" | "skipped" | "failed";
+  reason?: string;
+};
+
 const PatchDirectorSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(2).optional(),
@@ -66,56 +84,44 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const page = Math.max(1, Number(searchParams.get("page") ?? 1));
-  const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") ?? 10)));
-  const search = (searchParams.get("search") ?? "").trim();
-  const sort = searchParams.get("sort") ?? "createdAt";
-  const order = searchParams.get("order") === "asc" ? 1 : -1;
 
   const conn = await getCoreConnection();
   const User = getUserModel(conn);
 
-  const baseFilter: Record<string, unknown> = {
-    tenantId: guard.user.tenantId,
-    roleCode: "DIRECTOR",
-  };
-
-  const filter: Record<string, unknown> = { ...baseFilter };
-  if (search) {
-    filter.$or = [
-      { name: { $regex: search, $options: "i" } },
-      { email: { $regex: search, $options: "i" } },
-      { roleTitle: { $regex: search, $options: "i" } },
-    ];
+  // Single-credential reveal: ?revealId=<directorId>
+  const revealId = searchParams.get("revealId");
+  if (revealId) {
+    const target = await User.findOne({
+      _id: revealId,
+      tenantId: guard.user.tenantId,
+      roleCode: "DIRECTOR",
+    })
+      .select("+passwordEncrypted email")
+      .lean();
+    if (!target) {
+      return NextResponse.json({ error: "Director not found" }, { status: 404 });
+    }
+    const password = decryptSecret(target.passwordEncrypted ?? "");
+    return NextResponse.json({
+      data: { username: target.email, password: password || null },
+    });
   }
 
-  const allowedSortFields = new Set(["name", "email", "roleCode", "hierarchyLevel", "createdAt"]);
-  const sortField = allowedSortFields.has(sort) ? sort : "createdAt";
-
-  const [directors, total, directorCount] = await Promise.all([
-    User.find(filter)
-      .select("-passwordHash")
-      .sort({ [sortField]: order })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean(),
-    User.countDocuments(filter),
-    User.countDocuments(baseFilter),
-  ]);
-
-  return NextResponse.json({
-    data: directors,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-      directorCount,
-      limits: {
-        maxDirectors: MAX_DIRECTORS,
-      },
-    },
+  const result = await listDirectors({
+    tenantId: guard.user.tenantId,
+    // ?export=1 returns every matching row (same search/sort) for Excel/PDF export.
+    all: searchParams.get("export") === "1",
+    includePasswords:
+      searchParams.get("export") === "1" &&
+      searchParams.get("includePasswords") === "1",
+    page: Number(searchParams.get("page") ?? 1),
+    limit: Number(searchParams.get("limit") ?? 10),
+    search: searchParams.get("search") ?? "",
+    sort: searchParams.get("sort") ?? undefined,
+    order: searchParams.get("order") === "asc" ? "asc" : "desc",
   });
+
+  return NextResponse.json(result);
 }
 
 export async function POST(req: NextRequest) {
@@ -133,6 +139,11 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json();
+
+  if (body?.kind === "bulk_import") {
+    return bulkImportDirectors(body, guard.user);
+  }
+
   const parsed = CreateDirectorSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -143,17 +154,6 @@ export async function POST(req: NextRequest) {
 
   const conn = await getCoreConnection();
   const User = getUserModel(conn);
-
-  const currentCount = await User.countDocuments({
-    tenantId: guard.user.tenantId,
-    roleCode: "DIRECTOR",
-  });
-  if (currentCount >= MAX_DIRECTORS) {
-    return NextResponse.json(
-      { error: `Limit reached: maximum ${MAX_DIRECTORS} DIRECTOR profiles allowed` },
-      { status: 400 }
-    );
-  }
 
   const normalizedEmail = parsed.data.email.toLowerCase().trim();
   const existing = await User.findOne({ email: normalizedEmail });
@@ -171,6 +171,7 @@ export async function POST(req: NextRequest) {
     name: parsed.data.name.trim(),
     email: normalizedEmail,
     passwordHash,
+    passwordEncrypted: encryptSecret(parsed.data.password),
     roleCode: "DIRECTOR",
     roleTitle: parsed.data.roleTitle?.trim() || "Managing Director",
     department: "GOVERNANCE",
@@ -195,6 +196,110 @@ export async function POST(req: NextRequest) {
     },
     { status: 201 }
   );
+}
+
+/**
+ * Creates many directors in one request. Each row is validated on its own;
+ * invalid rows and emails that already exist (in the DB or earlier in the
+ * file) are reported back instead of failing the whole import.
+ */
+async function bulkImportDirectors(
+  body: unknown,
+  actor: { id: string; tenantId: string }
+) {
+  const parsed = BulkImportSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid import payload" },
+      { status: 400 }
+    );
+  }
+
+  const conn = await getCoreConnection();
+  const User = getUserModel(conn);
+
+  const results: BulkImportRowResult[] = [];
+  const valid: { row: number; data: z.infer<typeof CreateDirectorSchema> }[] = [];
+  const seen = new Set<string>();
+
+  parsed.data.rows.forEach((raw, i) => {
+    const row = i + 1;
+    const rowParsed = CreateDirectorSchema.safeParse(raw);
+    const rawEmail =
+      raw && typeof raw === "object" && "email" in raw ? String(raw.email ?? "") : "";
+    if (!rowParsed.success) {
+      const issue = rowParsed.error.issues[0];
+      results.push({
+        row,
+        email: rawEmail,
+        status: "failed",
+        reason: issue ? `${issue.path.join(".") || "row"}: ${issue.message}` : "Invalid row",
+      });
+      return;
+    }
+    const email = rowParsed.data.email.toLowerCase().trim();
+    if (seen.has(email)) {
+      results.push({ row, email, status: "skipped", reason: "Duplicate email in file" });
+      return;
+    }
+    seen.add(email);
+    valid.push({ row, data: { ...rowParsed.data, email } });
+  });
+
+  const existing = await User.find({ email: { $in: valid.map((v) => v.data.email) } })
+    .select("email")
+    .lean();
+  const existingEmails = new Set(existing.map((u) => u.email));
+
+  for (const { row, data } of valid) {
+    if (existingEmails.has(data.email)) {
+      results.push({
+        row,
+        email: data.email,
+        status: "skipped",
+        reason: "An account with this email already exists",
+      });
+      continue;
+    }
+    try {
+      await User.create({
+        tenantId: actor.tenantId,
+        name: data.name.trim(),
+        email: data.email,
+        passwordHash: await bcrypt.hash(data.password, 10),
+        passwordEncrypted: encryptSecret(data.password),
+        roleCode: "DIRECTOR",
+        roleTitle: data.roleTitle?.trim() || "Managing Director",
+        department: "GOVERNANCE",
+        tier: "DIRECTOR",
+        hierarchyLevel: 1,
+        allowedModules: DIRECTOR_MODULES,
+        createdBy: actor.id,
+        isActive: true,
+      });
+      results.push({ row, email: data.email, status: "created" });
+    } catch (err) {
+      results.push({
+        row,
+        email: data.email,
+        status: "failed",
+        reason: err instanceof Error ? err.message : "Failed to create",
+      });
+    }
+  }
+
+  results.sort((a, b) => a.row - b.row);
+  const count = (s: BulkImportRowResult["status"]) =>
+    results.filter((r) => r.status === s).length;
+
+  return NextResponse.json({
+    data: {
+      created: count("created"),
+      skipped: count("skipped"),
+      failed: count("failed"),
+      results,
+    },
+  });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -238,6 +343,7 @@ export async function PATCH(req: NextRequest) {
   if (typeof parsed.data.isActive === "boolean") updates.isActive = parsed.data.isActive;
   if (parsed.data.newPassword) {
     updates.passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
+    updates.passwordEncrypted = encryptSecret(parsed.data.newPassword);
   }
 
   const updated = await User.findOneAndUpdate(

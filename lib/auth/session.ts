@@ -56,12 +56,11 @@ export async function verifySessionToken(
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
-  try {
-    const cookieStore = await cookies();
-    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-    if (!token) return null;
-    return await verifySessionToken(token);
-  } catch {
-    return null;
-  }
+  // cookies() is deliberately outside any try/catch: during prerendering it
+  // throws a control-flow signal that Next.js must receive to mark the read as
+  // request-time. verifySessionToken already turns bad tokens into null.
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
+  return verifySessionToken(token);
 }

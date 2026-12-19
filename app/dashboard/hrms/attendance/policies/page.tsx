@@ -19,7 +19,7 @@ import {
 } from "@/components/ui/dialog";
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { fetchFlatOrgUnits } from "@/lib/hrms/org-options";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface AttendancePolicyRow {
   _id: string;
@@ -75,15 +75,8 @@ export default function AttendancePoliciesPage() {
   const [orgSearch, setOrgSearch] = useState("");
   const [deptSearch, setDeptSearch] = useState("");
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed");
-      return res.json();
-    },
-  });
-  const canManage = (meData?.user?.hierarchyLevel ?? 7) <= 4;
+  const sessionUser = useSessionUser();
+  const canManage = (sessionUser?.hierarchyLevel ?? 7) <= 4;
 
   const { data: orgRes } = useQuery<{ units: OrgUnitOption[] }>({
     queryKey: ["hrms-org-units"],

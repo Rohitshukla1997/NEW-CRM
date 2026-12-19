@@ -6,6 +6,12 @@ import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
 import { getOrgUnitModel } from "@/models/OrgUnit";
 import { guardApiRoute } from "@/lib/auth/policy";
+import {
+  findDirectorAncestor,
+  listAdminProfiles,
+  type BranchUserNode,
+} from "@/lib/admin-setup/list";
+import { decryptSecret, encryptSecret } from "@/lib/crm/pipeline-scope";
 import type { DepartmentCode } from "@/types/auth.types";
 
 const ADMIN_DEPARTMENTS = [
@@ -105,31 +111,6 @@ function canActorManageTarget(
   return { ok: true };
 }
 
-interface BranchUserNode {
-  _id: unknown;
-  name: string;
-  roleCode: string;
-  department: string;
-  hierarchyLevel: number;
-  managerId?: unknown;
-}
-
-function findDirectorAncestor(
-  startManagerId: unknown,
-  nodeMap: Map<string, BranchUserNode>
-): { directorId: string; directorName: string } | null {
-  let currId = startManagerId ? String(startManagerId) : "";
-  for (let i = 0; i < 6 && currId; i++) {
-    const node = nodeMap.get(currId);
-    if (!node) break;
-    if (node.hierarchyLevel === 1) {
-      return { directorId: String(node._id), directorName: node.name };
-    }
-    currId = node.managerId ? String(node.managerId) : "";
-  }
-  return null;
-}
-
 function resolveManagerInDirectorBranch(
   directorId: string,
   targetLevel: number,
@@ -177,11 +158,34 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const page = Math.max(1, Number(searchParams.get("page") ?? 1));
-  const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") ?? 10)));
-  const search = (searchParams.get("search") ?? "").trim();
-  const sort = searchParams.get("sort") ?? "hierarchyLevel";
-  const order = searchParams.get("order") === "desc" ? -1 : 1;
+
+  // Single-credential reveal: ?revealId=<userId>. Same authority as resetting it.
+  const revealId = searchParams.get("revealId");
+  if (revealId) {
+    if (!Types.ObjectId.isValid(revealId)) {
+      return NextResponse.json({ error: "Invalid id" }, { status: 400 });
+    }
+    const revealConn = await getCoreConnection();
+    const target = await getUserModel(revealConn)
+      .findOne({
+        _id: revealId,
+        tenantId: guard.user.tenantId,
+        hierarchyLevel: { $in: [2, 3, 4] },
+      })
+      .select("+passwordEncrypted email hierarchyLevel department")
+      .lean();
+    if (!target) {
+      return NextResponse.json({ error: "Profile not found" }, { status: 404 });
+    }
+    const check = canActorManageTarget(guard.user, target.hierarchyLevel, target.department);
+    if (!check.ok) {
+      return NextResponse.json({ error: "Forbidden", reason: check.reason }, { status: 403 });
+    }
+    const password = decryptSecret(target.passwordEncrypted ?? "");
+    return NextResponse.json({
+      data: { username: target.email, password: password || null },
+    });
+  }
 
   const conn = await getCoreConnection();
   const User = getUserModel(conn);
@@ -354,78 +358,26 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  const filter: Record<string, unknown> = {
-    tenantId: guard.user.tenantId,
-    hierarchyLevel: { $in: [2, 3, 4] },
-  };
-
-  // L3 C-Suite only sees L4 inside their own department
-  if (guard.user.hierarchyLevel === 3) {
-    filter.hierarchyLevel = 4;
-    filter.department = guard.user.department;
-  }
-
-  if (search) {
-    filter.$or = [
-      { name: { $regex: search, $options: "i" } },
-      { email: { $regex: search, $options: "i" } },
-      { roleCode: { $regex: search, $options: "i" } },
-      { roleTitle: { $regex: search, $options: "i" } },
-      { department: { $regex: search, $options: "i" } },
-      { orgUnitName: { $regex: search, $options: "i" } },
-    ];
-  }
-
-  const allowedSort = new Set(["name", "email", "roleCode", "department", "hierarchyLevel", "createdAt"]);
-  const sortField = allowedSort.has(sort) ? sort : "hierarchyLevel";
-
-  const [rows, total, orgUnits, allHierarchyNodes] = await Promise.all([
-    User.find(filter)
-      .select("-passwordHash")
-      .sort({ [sortField]: order, createdAt: -1 })
-      .skip((page - 1) * limit)
-      .limit(limit)
-      .lean(),
-    User.countDocuments(filter),
-    OrgUnit.find({ tenantId: guard.user.tenantId, isActive: true })
-      .sort({ name: 1 })
-      .lean(),
-    User.find({
-      tenantId: guard.user.tenantId,
-      hierarchyLevel: { $in: [1, 2, 3, 4] },
-      isActive: true,
-    })
-      .select("_id name email roleCode roleTitle department hierarchyLevel managerId")
-      .sort({ hierarchyLevel: 1, name: 1 })
-      .lean(),
-  ]);
-
-  const nodeMap = new Map(
-    (allHierarchyNodes as BranchUserNode[]).map((n) => [String(n._id), n])
-  );
-  const directors = allHierarchyNodes.filter((n) => n.hierarchyLevel === 1);
-  const enrichedRows = rows.map((row) => {
-    const anc = findDirectorAncestor(row.managerId, nodeMap);
-    return {
-      ...row,
-      directorId: anc?.directorId ?? "",
-      directorName: anc?.directorName ?? "",
-    };
-  });
-
-  return NextResponse.json({
-    data: enrichedRows,
-    meta: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
-    options: {
-      orgUnits,
-      directors,
+  const result = await listAdminProfiles({
+    actor: guard.user,
+    page: Number(searchParams.get("page") ?? 1),
+    limit: Number(searchParams.get("limit") ?? 10),
+    search: searchParams.get("search") ?? "",
+    sort: searchParams.get("sort") ?? undefined,
+    order: searchParams.get("order") === "desc" ? "desc" : "asc",
+    // Repeated params, e.g. ?department=SALES&department=FINANCE ("" = blanks).
+    filters: {
+      role: searchParams.getAll("role"),
+      department: searchParams.getAll("department"),
+      orgUnit: searchParams.getAll("orgUnit"),
+      director: searchParams.getAll("director"),
+      status: searchParams
+        .getAll("status")
+        .filter((v): v is "active" | "suspended" => v === "active" || v === "suspended"),
     },
   });
+
+  return NextResponse.json(result);
 }
 
 export async function POST(req: NextRequest) {
@@ -543,6 +495,7 @@ export async function POST(req: NextRequest) {
     name: parsed.data.name.trim(),
     email: normalizedEmail,
     passwordHash,
+    passwordEncrypted: encryptSecret(parsed.data.password),
     roleCode: parsed.data.roleCode.toUpperCase().trim(),
     roleTitle: parsed.data.roleTitle.trim(),
     department: resolvedDepartment as DepartmentCode,
@@ -651,6 +604,7 @@ export async function PATCH(req: NextRequest) {
   }
   if (parsed.data.newPassword) {
     updates.passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
+    updates.passwordEncrypted = encryptSecret(parsed.data.newPassword);
   }
   if (parsed.data.orgUnitId !== undefined) {
     if (parsed.data.orgUnitId) {

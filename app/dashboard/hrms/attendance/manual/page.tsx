@@ -30,7 +30,7 @@ import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { PhotoAttendanceDialog } from "@/components/hrms/photo-attendance-dialog";
 import { useDataTable } from "@/hooks/use-data-table";
 import { fetchFlatOrgUnits } from "@/lib/hrms/org-options";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface UnmarkedEmployee {
   _id: string;
@@ -75,15 +75,8 @@ export default function ManualAttendancePage() {
   const [selfieTarget, setSelfieTarget] = useState<UnmarkedEmployee | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed");
-      return res.json();
-    },
-  });
-  const actor = meData?.user;
+  const sessionUser = useSessionUser();
+  const actor = sessionUser;
   const isAdmin = (actor?.hierarchyLevel ?? 7) <= 4;
 
   const { data: orgRes } = useQuery<{ units: OrgUnitOption[] }>({

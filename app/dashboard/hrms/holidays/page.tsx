@@ -16,7 +16,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface HolidayRow {
   _id: string;
@@ -45,15 +45,8 @@ export default function HolidayCalendarPage() {
   const [isPaidHoliday, setIsPaidHoliday] = useState(true);
   const [isOptional, setIsOptional] = useState(false);
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed");
-      return res.json();
-    },
-  });
-  const canManage = (meData?.user?.hierarchyLevel ?? 7) <= 4;
+  const sessionUser = useSessionUser();
+  const canManage = (sessionUser?.hierarchyLevel ?? 7) <= 4;
 
   const { data, isLoading } = useQuery<{ holidays: HolidayRow[] }>({
     queryKey: ["hrms-holidays", year],

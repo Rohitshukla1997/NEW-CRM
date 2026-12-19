@@ -1,29 +1,17 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useState } from "react";
 import { ExecutiveDashboard } from "@/components/crm/executive-dashboard";
 import { LeadsWorkspace } from "@/components/crm/leads-workspace";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 export default function DashboardPage() {
-  const [user, setUser] = useState<SessionUser | null>(null);
-  const [tab, setTab] = useState<"executive" | "crm">("executive");
+  const user = useSessionUser();
+  const [tab, setTab] = useState<"executive" | "crm">(
+    user.hierarchyLevel >= 6 ? "crm" : "executive"
+  );
 
-  useEffect(() => {
-    fetch("/api/v1/auth/me")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((json: { user?: SessionUser } | null) => {
-        if (json?.user) {
-          setUser(json.user);
-          if (json.user.hierarchyLevel >= 6) {
-            setTab("crm");
-          }
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const isExecutive = !user || user.hierarchyLevel <= 3;
+  const isExecutive = user.hierarchyLevel <= 3;
 
   return (
     <Suspense

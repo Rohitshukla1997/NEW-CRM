@@ -4,6 +4,7 @@ import { getTenantModel } from "@/models/Tenant";
 import { getOrgUnitModel } from "@/models/OrgUnit";
 import { getUserModel } from "@/models/User";
 import { getSuperAdminCredentialModel } from "@/models/SuperAdminCredential";
+import { encryptSecret } from "@/lib/crm/pipeline-scope";
 import type { DepartmentCode, HierarchyTier } from "@/types/auth.types";
 
 interface SeedUserSpec {
@@ -231,6 +232,7 @@ export async function ensureSeededUsers() {
           name: spec.name,
           email: spec.email,
           passwordHash,
+          passwordEncrypted: encryptSecret("demo1234"),
           roleCode: spec.roleCode,
           roleTitle: spec.roleTitle,
           department: spec.department,

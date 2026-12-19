@@ -39,7 +39,7 @@ import { DataTableColumnHeader } from "@/components/ui/data-table-column-header"
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { useDataTable } from "@/hooks/use-data-table";
 import { fetchFlatOrgUnits } from "@/lib/hrms/org-options";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface EmployeeRow {
   _id: string;
@@ -222,16 +222,9 @@ export default function HrmsEmployeesPage() {
   >("OFFER_LETTER");
   const [docUrl, setDocUrl] = useState("");
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed to fetch session");
-      return res.json();
-    },
-  });
+  const sessionUser = useSessionUser();
 
-  const actor = meData?.user;
+  const actor = sessionUser;
   const actorLevel = actor?.hierarchyLevel ?? 7;
   const canCreate = actorLevel <= 5;
 

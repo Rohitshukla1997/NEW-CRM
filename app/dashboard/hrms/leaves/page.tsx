@@ -21,7 +21,7 @@ import {
 import { DataTable } from "@/components/ui/data-table";
 import { DataTableColumnHeader } from "@/components/ui/data-table-column-header";
 import { useDataTable } from "@/hooks/use-data-table";
-import type { SessionUser } from "@/types/auth.types";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 
 interface LeaveBalanceRow {
   _id: string;
@@ -83,15 +83,8 @@ export default function LeaveManagementPage() {
   const [reason, setReason] = useState("");
   const [documentUrl, setDocumentUrl] = useState("");
 
-  const { data: meData } = useQuery<{ user: SessionUser }>({
-    queryKey: ["auth-me"],
-    queryFn: async () => {
-      const res = await fetch("/api/v1/auth/me");
-      if (!res.ok) throw new Error("Failed");
-      return res.json();
-    },
-  });
-  const actor = meData?.user;
+  const sessionUser = useSessionUser();
+  const actor = sessionUser;
   const canApprove = (actor?.hierarchyLevel ?? 7) <= 5;
 
   const { data: typesRes } = useQuery<{ types: LeaveTypeOption[] }>({
