@@ -2,6 +2,7 @@ import "server-only";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
 import { getOrgUnitModel } from "@/models/OrgUnit";
+import { decryptSecret } from "@/lib/crm/pipeline-scope";
 import type { SessionUser } from "@/types/auth.types";
 
 export interface BranchUserNode {
@@ -31,13 +32,20 @@ export function findDirectorAncestor(
 }
 
 export interface AdminSetupListParams {
-  actor: Pick<SessionUser, "tenantId" | "hierarchyLevel" | "department">;
+  actor: Pick<
+    SessionUser,
+    "tenantId" | "hierarchyLevel" | "department" | "orgUnitName" | "companyId"
+  >;
   page?: number;
   limit?: number;
   search?: string;
   sort?: string;
   order?: "asc" | "desc";
   filters?: AdminSetupFilters;
+  /** Return every matching row (up to 5000) for Excel/PDF export. */
+  all?: boolean;
+  /** With `all`: include decrypted passwords (export only). */
+  includePasswords?: boolean;
 }
 
 /**
@@ -48,6 +56,7 @@ export interface AdminSetupFilters {
   role?: string[];
   department?: string[];
   orgUnit?: string[];
+  company?: string[];
   director?: string[];
   status?: ("active" | "suspended")[];
 }
@@ -56,6 +65,7 @@ export const ADMIN_SETUP_FILTER_KEYS = [
   "role",
   "department",
   "orgUnit",
+  "company",
   "director",
   "status",
 ] as const;
@@ -79,11 +89,15 @@ export interface AdminUserRow {
   hierarchyLevel: number;
   orgUnitId?: string;
   orgUnitName?: string;
+  companyId?: string | null;
+  companyName?: string;
   directorId?: string;
   directorName?: string;
   isActive: boolean;
   hasStoredPassword: boolean;
   createdAt: string;
+  /** Only present on exports that asked for passwords; null when none is stored. */
+  password?: string | null;
 }
 
 export interface AdminSetupOrgUnitOption {
@@ -131,12 +145,16 @@ export async function listAdminProfiles(
   const { actor } = params;
   const rawPage = Number(params.page);
   const rawLimit = Number(params.limit);
-  const page = Number.isFinite(rawPage)
-    ? Math.max(1, Math.floor(rawPage))
-    : ADMIN_SETUP_LIST_DEFAULTS.page;
-  const limit = Number.isFinite(rawLimit)
-    ? Math.min(50, Math.max(1, Math.floor(rawLimit)))
-    : ADMIN_SETUP_LIST_DEFAULTS.limit;
+  const page = params.all
+    ? 1
+    : Number.isFinite(rawPage)
+      ? Math.max(1, Math.floor(rawPage))
+      : ADMIN_SETUP_LIST_DEFAULTS.page;
+  const limit = params.all
+    ? 5000
+    : Number.isFinite(rawLimit)
+      ? Math.min(5000, Math.max(1, Math.floor(rawLimit)))
+      : ADMIN_SETUP_LIST_DEFAULTS.limit;
   const search = (params.search ?? "").trim();
   const sortField =
     params.sort && SORTABLE.has(params.sort) ? params.sort : ADMIN_SETUP_LIST_DEFAULTS.sort;
@@ -151,10 +169,23 @@ export async function listAdminProfiles(
     hierarchyLevel: { $in: [2, 3, 4] },
   };
 
-  // L3 C-Suite only sees L4 inside their own department
+  // L1 Director sees their organization's L2/L3/L4
+  if (actor.hierarchyLevel === 1 && actor.orgUnitName) {
+    scope.$or = [
+      { orgUnitName: actor.orgUnitName },
+      { orgUnitName: { $regex: `— ${actor.orgUnitName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$` } },
+    ];
+  }
+  // L2 CEO with assigned company sees only L3/L4 inside their company
+  if (actor.hierarchyLevel === 2 && actor.companyId) {
+    scope.hierarchyLevel = { $in: [3, 4] };
+    scope.companyId = actor.companyId;
+  }
+  // L3 C-Suite only sees L4 inside their own department (and company if scoped)
   if (actor.hierarchyLevel === 3) {
     scope.hierarchyLevel = 4;
     scope.department = actor.department;
+    if (actor.companyId) scope.companyId = actor.companyId;
   }
 
   // Hierarchy nodes are needed both to filter by Director and to label rows.
@@ -186,6 +217,10 @@ export async function listAdminProfiles(
     const values = f.orgUnit.flatMap((v) => (v === "" ? ["", null] : [v]));
     conditions.push({ orgUnitName: { $in: values } });
   }
+  if (f.company?.length) {
+    const values = f.company.flatMap((v) => (v === "" ? ["", null] : [v]));
+    conditions.push({ companyName: { $in: values } });
+  }
   if (f.status?.length === 1) {
     conditions.push({ isActive: f.status[0] === "active" });
   }
@@ -209,6 +244,7 @@ export async function listAdminProfiles(
       { roleTitle: { $regex: escaped, $options: "i" } },
       { department: { $regex: escaped, $options: "i" } },
       { orgUnitName: { $regex: escaped, $options: "i" } },
+      { companyName: { $regex: escaped, $options: "i" } },
     ] });
   }
 
@@ -233,6 +269,9 @@ export async function listAdminProfiles(
       hasStoredPassword: Boolean(passwordEncrypted),
       directorId: anc?.directorId ?? "",
       directorName: anc?.directorName ?? "",
+      ...(params.all && params.includePasswords
+        ? { password: decryptSecret(passwordEncrypted ?? "") || null }
+        : {}),
     };
   });
 
@@ -263,11 +302,12 @@ async function buildFacets(
   nodeMap: Map<string, BranchUserNode>,
   directors: { _id: unknown; name: string }[]
 ): Promise<AdminSetupFacets> {
-  const [roles, departments, orgUnitNames, managerIds, statuses] = await Promise.all([
+  const [roles, departments, orgUnitNames, companyNames, managerIds, statuses] = await Promise.all([
     // find() (not aggregate) so Mongoose casts the string tenantId in scope.
     User.find(scope).select("roleCode hierarchyLevel -_id").lean(),
     User.distinct("department", scope),
     User.distinct("orgUnitName", scope),
+    User.distinct("companyName", scope),
     User.distinct("managerId", scope),
     User.distinct("isActive", scope),
   ]);
@@ -305,6 +345,13 @@ async function buildFacets(
         .sort((a, b) => a.localeCompare(b))
         .map((n) => ({ value: n, label: n })),
       ...(blank(orgUnitNames as unknown[]) ? [{ value: "", label: "(Blanks)" }] : []),
+    ],
+    company: [
+      ...(companyNames as (string | null)[])
+        .filter((n): n is string => Boolean(n))
+        .sort((a, b) => a.localeCompare(b))
+        .map((n) => ({ value: n, label: n })),
+      ...(blank(companyNames as unknown[]) ? [{ value: "", label: "(Blanks)" }] : []),
     ],
     director: [
       ...directors

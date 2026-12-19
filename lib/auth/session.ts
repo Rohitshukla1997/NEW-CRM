@@ -1,8 +1,27 @@
+import crypto from "crypto";
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import type { SessionUser } from "@/types/auth.types";
 
 export const SESSION_COOKIE_NAME = "emp_session";
+export const REFRESH_COOKIE_NAME = "emp_refresh";
+
+/** Short-lived access token (15 minutes). */
+export const ACCESS_TOKEN_MAX_AGE = 60 * 15;
+/** Refresh token lifetime: 7 days with rememberMe, 12 hours otherwise. */
+export function getRefreshTokenMaxAge(rememberMe: boolean): number {
+  return rememberMe ? 60 * 60 * 24 * 7 : 60 * 60 * 12;
+}
+
+export function generateRefreshToken(): { raw: string; hash: string } {
+  const raw = crypto.randomBytes(48).toString("base64url");
+  const hash = hashRefreshToken(raw);
+  return { raw, hash };
+}
+
+export function hashRefreshToken(raw: string): string {
+  return crypto.createHash("sha256").update(raw).digest("hex");
+}
 
 function getSecretKey(): Uint8Array {
   const secret =
@@ -26,7 +45,7 @@ export async function signSessionToken(user: SessionUser): Promise<string> {
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
     .setIssuedAt()
-    .setExpirationTime("7d")
+    .setExpirationTime("15m")
     .sign(getSecretKey());
 }
 

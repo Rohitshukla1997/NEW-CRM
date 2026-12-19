@@ -517,6 +517,9 @@ export function DataTable<TData, TValue>({
         totalCount={totalCount}
         allowAllRows={allowAllRows}
         pageSizes={pageSizes}
+        onPageSizeChange={(nextSize) =>
+          onPaginationChange({ pageIndex: 0, pageSize: nextSize })
+        }
       />
     </div>
   );

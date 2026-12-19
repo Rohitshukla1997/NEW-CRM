@@ -31,6 +31,8 @@ interface DataTablePaginationProps<TData> {
   allowAllRows?: boolean;
   /** Rows-per-page choices; defaults to PAGE_SIZES. */
   pageSizes?: number[];
+  /** Direct state setter so negative sentinel PAGE_SIZE_ALL isn't clamped to 1 by TanStack. */
+  onPageSizeChange?: (size: number) => void;
 }
 
 export function DataTablePagination<TData>({
@@ -38,6 +40,7 @@ export function DataTablePagination<TData>({
   totalCount,
   allowAllRows = false,
   pageSizes = PAGE_SIZES,
+  onPageSizeChange,
 }: DataTablePaginationProps<TData>) {
   const sizes = allowAllRows ? [...pageSizes, PAGE_SIZE_ALL] : pageSizes;
   const sizeLabel = (size: number) =>
@@ -73,7 +76,14 @@ export function DataTablePagination<TData>({
           <span className="text-xs font-medium text-slate-600">Rows</span>
           <Select
             value={`${pageSize}`}
-            onValueChange={(value) => table.setPageSize(Number(value))}
+            onValueChange={(value) => {
+              const nextSize = Number(value);
+              if (onPageSizeChange) {
+                onPageSizeChange(nextSize);
+              } else {
+                table.setPageSize(nextSize);
+              }
+            }}
           >
             <SelectTrigger className="h-8 w-[68px] text-xs bg-white border-slate-200">
               <SelectValue>

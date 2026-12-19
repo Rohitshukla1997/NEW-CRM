@@ -7,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
+  Briefcase,
   Building2,
   ChevronDown,
   ChevronUp,
@@ -32,16 +33,32 @@ interface OrgTreeUser {
   children: OrgTreeUser[];
 }
 
+interface OrgTreeDepartment {
+  _id: string;
+  name: string;
+  companyId?: string | null;
+  companyName?: string;
+  heads: OrgTreeUser[];
+}
+
+interface OrgTreeCompany {
+  _id: string;
+  name: string;
+  code: string;
+  isActive: boolean;
+  primaryCeo: OrgTreeUser | null;
+  csuiteUsers: OrgTreeUser[];
+  departments: OrgTreeDepartment[];
+  employeeCount: number;
+}
+
 interface OrgTreeResponse {
   organizationName: string;
   directors: OrgTreeUser[];
   ceos: OrgTreeUser[];
   csuiteUsers: OrgTreeUser[];
-  departments: {
-    _id: string;
-    name: string;
-    heads: OrgTreeUser[];
-  }[];
+  companies?: OrgTreeCompany[];
+  departments: OrgTreeDepartment[];
 }
 
 const DEPT_PALETTES = [
@@ -345,6 +362,213 @@ function OrgPersonNode({
   );
 }
 
+function DepartmentTreeRow({
+  departments,
+  paletteOffset = 0,
+}: {
+  departments: OrgTreeDepartment[];
+  paletteOffset?: number;
+}) {
+  return (
+    <BranchRow
+      items={departments}
+      getKey={(dept) => dept._id}
+      itemClassName="px-5"
+      renderItem={(dept, deptIdx) => {
+        const palette = DEPT_PALETTES[(deptIdx + paletteOffset) % DEPT_PALETTES.length];
+        const deptCount = countDepartmentMembers(dept.heads);
+        return (
+          <>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.25, delay: deptIdx * 0.06 }}
+              whileHover={{ scale: 1.04 }}
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold shadow-sm ${palette.pillBg}`}
+            >
+              <span>{dept.name}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${palette.pillCount}`}
+              >
+                {deptCount}
+              </span>
+            </motion.div>
+
+            {dept.heads.length > 0 ? (
+              <div className="flex flex-col items-center">
+                <LevelConnector label="Level 4 · Department Head" />
+                <BranchRow
+                  items={dept.heads}
+                  getKey={(head) => head._id}
+                  renderItem={(head, hIdx) => (
+                    <OrgPersonNode
+                      node={head}
+                      topBarClass={palette.topBar}
+                      avatarBgClass={palette.avatarBg}
+                      index={hIdx}
+                    />
+                  )}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col items-center">
+                <div className="w-[2px] h-5 bg-slate-200" />
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-2.5 text-[11px] text-slate-400">
+                  No Dept Head (L4) yet
+                </div>
+              </div>
+            )}
+          </>
+        );
+      }}
+    />
+  );
+}
+
+function CompanyBranch({
+  company,
+  index,
+}: {
+  company: OrgTreeCompany;
+  index: number;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const hasContent =
+    Boolean(company.primaryCeo) ||
+    company.csuiteUsers.length > 0 ||
+    company.departments.length > 0;
+
+  return (
+    <div className="flex flex-col items-center">
+      {/* Company Card */}
+      <motion.div
+        initial={{ opacity: 0, y: -10, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.25, delay: index * 0.05 }}
+        className={`relative mt-6 w-60 rounded-2xl border px-4 pt-7 pb-3.5 text-center shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] ${
+          company.isActive
+            ? "bg-white border-blue-200/80"
+            : "bg-slate-50/80 border-dashed border-slate-300 opacity-75"
+        }`}
+      >
+        <div className="absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl bg-blue-600" />
+        <div className="absolute -top-5 left-1/2 -translate-x-1/2 h-10 w-10 rounded-full border-2 border-white shadow-md bg-blue-600 text-white flex items-center justify-center">
+          <Briefcase className="h-4 w-4" />
+        </div>
+
+        {/* Expand / Collapse toggle */}
+        <button
+          type="button"
+          onClick={() => setExpanded((p) => !p)}
+          title={expanded ? "Collapse company" : "Expand company"}
+          className="absolute top-3 left-2.5 inline-flex items-center gap-0.5 rounded-md bg-blue-50 hover:bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 transition-colors"
+        >
+          <span>{company.employeeCount}</span>
+          {expanded ? (
+            <ChevronUp className="h-2.5 w-2.5" />
+          ) : (
+            <ChevronDown className="h-2.5 w-2.5" />
+          )}
+        </button>
+
+        {/* Active Status Dot */}
+        <span
+          title={company.isActive ? "ACTIVE" : "INACTIVE"}
+          className={`absolute top-3.5 right-3 h-2 w-2 rounded-full ${
+            company.isActive ? "bg-emerald-500" : "bg-rose-400"
+          }`}
+        />
+
+        <p className="text-sm font-bold text-slate-900 truncate">{company.name}</p>
+        <div className="flex items-center justify-center gap-1.5 mt-1">
+          {company.code && (
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-mono font-bold text-slate-600">
+              {company.code}
+            </span>
+          )}
+          <span className="text-[10px] text-slate-500">
+            {company.departments.length}{" "}
+            {company.departments.length === 1 ? "dept" : "depts"}
+          </span>
+        </div>
+      </motion.div>
+
+      <AnimatePresence initial={false}>
+        {expanded && hasContent && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.22 }}
+            className="flex flex-col items-center overflow-visible rounded-2xl border border-dashed border-slate-200/80 bg-white/40 px-4 pb-5 mt-2"
+          >
+            {/* Primary CEO (L2) */}
+            <LevelConnector label="Level 2 · Primary CEO" />
+            {company.primaryCeo ? (
+              <ExecCard
+                user={company.primaryCeo}
+                level={{
+                  key: `ceo-${company._id}`,
+                  label: "Level 2 · Primary CEO",
+                  users: [company.primaryCeo],
+                  badge: "L2",
+                  badgeClass: "bg-blue-50 text-blue-700",
+                  accentClass: "bg-blue-600",
+                  avatarBgClass: "bg-blue-50",
+                }}
+                index={0}
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white/80 px-4 py-2.5 text-[11px] text-slate-400">
+                No Primary CEO (L2) assigned
+              </div>
+            )}
+
+            {/* C-Suite Executives (L3) */}
+            {company.csuiteUsers.length > 0 && (
+              <>
+                <LevelConnector label="Level 3 · C-Suite" />
+                <BranchRow
+                  items={company.csuiteUsers}
+                  getKey={(u) => u._id}
+                  itemClassName="px-3"
+                  joinBelow={company.departments.length > 0}
+                  renderItem={(user, idx) => (
+                    <ExecCard
+                      user={user}
+                      level={{
+                        key: `csuite-${company._id}`,
+                        label: "Level 3 · C-Suite",
+                        users: company.csuiteUsers,
+                        badge: "L3",
+                        badgeClass: "bg-slate-100 text-slate-700",
+                        accentClass: "bg-slate-700",
+                        avatarBgClass: "bg-slate-100",
+                      }}
+                      index={idx}
+                    />
+                  )}
+                />
+              </>
+            )}
+
+            {/* Company Departments -> L4-L7 */}
+            {company.departments.length > 0 && (
+              <>
+                <LevelConnector label="Departments" />
+                <DepartmentTreeRow
+                  departments={company.departments}
+                  paletteOffset={index}
+                />
+              </>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 const MIN_ZOOM = 0.3;
 const MAX_ZOOM = 2;
 /** Dot spacing at 100% zoom, in px. */
@@ -505,10 +729,15 @@ function OrgTreeContent() {
       (acc, d) => acc + countDepartmentMembers(d.heads),
       0,
     );
+    const companySum = (tree.companies ?? []).reduce(
+      (acc, c) => acc + c.employeeCount,
+      0,
+    );
     return (
       tree.directors.length +
       tree.ceos.length +
       tree.csuiteUsers.length +
+      companySum +
       deptSum
     );
   }, [tree]);
@@ -706,7 +935,9 @@ function OrgTreeContent() {
             {/* Leadership: L1 Director -> L2 CEO -> L3 C-Suite */}
             {execLevels.map((level, levelIdx) => {
               const hasMoreBelow =
-                levelIdx < execLevels.length - 1 || tree.departments.length > 0;
+                levelIdx < execLevels.length - 1 ||
+                (tree.companies?.length ?? 0) > 0 ||
+                tree.departments.length > 0;
               return (
                 <div key={level.key} className="flex flex-col items-center">
                   <LevelConnector label={level.label} />
@@ -723,67 +954,32 @@ function OrgTreeContent() {
               );
             })}
 
-            {/* Vertical Stem from Root to Departments */}
+            {/* Companies (Optional Multi-Company Branches) */}
+            {(tree.companies?.length ?? 0) > 0 && (
+              <>
+                <LevelConnector label="Companies" />
+                <BranchRow
+                  items={tree.companies!}
+                  getKey={(c) => c._id}
+                  itemClassName="px-6"
+                  renderItem={(company, cIdx) => (
+                    <CompanyBranch company={company} index={cIdx} />
+                  )}
+                />
+              </>
+            )}
+
+            {/* Direct / Organization-level Departments */}
             {tree.departments.length > 0 && (
               <>
-                <LevelConnector label="Departments" />
-
-                {/* Departments Row */}
-                <BranchRow
-                  items={tree.departments}
-                  getKey={(dept) => dept._id}
-                  itemClassName="px-5"
-                  renderItem={(dept, deptIdx) => {
-                    const palette =
-                      DEPT_PALETTES[deptIdx % DEPT_PALETTES.length];
-                    const deptCount = countDepartmentMembers(dept.heads);
-                    return (
-                      <>
-                        {/* Colored Department Pill */}
-                        <motion.div
-                          initial={{ opacity: 0, scale: 0.9 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          transition={{ duration: 0.25, delay: deptIdx * 0.06 }}
-                          whileHover={{ scale: 1.04 }}
-                          className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold shadow-sm ${palette.pillBg}`}
-                        >
-                          <span>{dept.name}</span>
-                          <span
-                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${palette.pillCount}`}
-                          >
-                            {deptCount}
-                          </span>
-                        </motion.div>
-
-                        {/* Department Heads (L4) -> Managers (L5) -> Team Leads (L6) -> Staff (L7) */}
-                        {dept.heads.length > 0 ? (
-                          <div className="flex flex-col items-center">
-                            <LevelConnector label="Level 4 · Department Head" />
-                            <BranchRow
-                              items={dept.heads}
-                              getKey={(head) => head._id}
-                              renderItem={(head, hIdx) => (
-                                <OrgPersonNode
-                                  node={head}
-                                  topBarClass={palette.topBar}
-                                  avatarBgClass={palette.avatarBg}
-                                  index={hIdx}
-                                />
-                              )}
-                            />
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-center">
-                            <div className="w-[2px] h-5 bg-slate-200" />
-                            <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-2.5 text-[11px] text-slate-400">
-                              No Dept Head (L4) yet
-                            </div>
-                          </div>
-                        )}
-                      </>
-                    );
-                  }}
+                <LevelConnector
+                  label={
+                    (tree.companies?.length ?? 0) > 0
+                      ? "Direct Departments"
+                      : "Departments"
+                  }
                 />
+                <DepartmentTreeRow departments={tree.departments} />
               </>
             )}
           </div>

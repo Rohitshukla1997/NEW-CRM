@@ -7,8 +7,16 @@ import { getUserModel } from "@/models/User";
 import { getTenantModel } from "@/models/Tenant";
 import { getAuditEventModel } from "@/models/AuditEvent";
 import { getSuperAdminCredentialModel } from "@/models/SuperAdminCredential";
+import { getRefreshTokenModel } from "@/models/RefreshToken";
 import { ensureSeededUsers } from "@/lib/auth/seed";
-import { SESSION_COOKIE_NAME, signSessionToken } from "@/lib/auth/session";
+import {
+  ACCESS_TOKEN_MAX_AGE,
+  REFRESH_COOKIE_NAME,
+  SESSION_COOKIE_NAME,
+  generateRefreshToken,
+  getRefreshTokenMaxAge,
+  signSessionToken,
+} from "@/lib/auth/session";
 import type { SessionUser } from "@/types/auth.types";
 
 const LoginSchema = z.object({
@@ -157,6 +165,8 @@ export async function POST(req: NextRequest) {
         tenantName: tenant?.name ?? "Enterprise Workspace",
         orgUnitId: userDoc.orgUnitId ? String(userDoc.orgUnitId) : undefined,
         orgUnitName: userDoc.orgUnitName ?? undefined,
+        companyId: userDoc.companyId ? String(userDoc.companyId) : undefined,
+        companyName: userDoc.companyName ?? undefined,
         allowedModules:
           userDoc.roleCode === "SUPERADMIN" ||
           userDoc.roleCode === "DIRECTOR" ||
@@ -170,6 +180,21 @@ export async function POST(req: NextRequest) {
     }
 
     const token = await signSessionToken(sessionUser);
+    const refreshMaxAge = getRefreshTokenMaxAge(Boolean(rememberMe));
+    const { raw: rawRefreshToken, hash: refreshTokenHash } = generateRefreshToken();
+
+    const RefreshToken = getRefreshTokenModel(conn);
+    await RefreshToken.create({
+      tenantId: sessionUser.tenantId,
+      userId: sessionUser.id,
+      isSuperAdmin: sessionUser.roleCode === "SUPERADMIN",
+      tokenHash: refreshTokenHash,
+      tokenVersion: sessionUser.tokenVersion,
+      rememberMe: Boolean(rememberMe),
+      expiresAt: new Date(Date.now() + refreshMaxAge * 1000),
+      userAgent: req.headers.get("user-agent") ?? "",
+      ip: req.headers.get("x-forwarded-for") ?? "",
+    });
 
     await AuditEvent.create({
       tenantId: sessionUser.tenantId,
@@ -193,7 +218,14 @@ export async function POST(req: NextRequest) {
       sameSite: "lax",
       secure: isHttps,
       path: "/",
-      maxAge: rememberMe ? 60 * 60 * 24 * 7 : 60 * 60 * 12,
+      maxAge: ACCESS_TOKEN_MAX_AGE,
+    });
+    res.cookies.set(REFRESH_COOKIE_NAME, rawRefreshToken, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: isHttps,
+      path: "/",
+      maxAge: refreshMaxAge,
     });
 
     return res;

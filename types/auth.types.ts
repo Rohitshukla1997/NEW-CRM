@@ -70,6 +70,8 @@ export interface SessionUser {
   tenantName: string;
   orgUnitId?: string;
   orgUnitName?: string;
+  companyId?: string;
+  companyName?: string;
   allowedModules: string[];
   tokenVersion: number;
 }
