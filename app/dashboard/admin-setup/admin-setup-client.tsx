@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { PasswordRevealCell } from "@/components/ui/password-reveal-cell";
@@ -918,8 +919,7 @@ export function AdminSetupClient({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">Password</Label>
-                  <Input
-                    type="password"
+                  <PasswordInput
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Min 6 characters"
@@ -1240,8 +1240,7 @@ export function AdminSetupClient({
                 <Label className="text-xs font-semibold">
                   New Password (Optional)
                 </Label>
-                <Input
-                  type="password"
+                <PasswordInput
                   value={editPassword}
                   onChange={(e) => setEditPassword(e.target.value)}
                   placeholder="Leave blank to keep existing"

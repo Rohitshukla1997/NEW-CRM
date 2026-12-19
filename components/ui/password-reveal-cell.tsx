@@ -67,7 +67,7 @@ export function PasswordRevealCell({
   return (
     <div className="flex items-center justify-center gap-1">
       <span
-        className="w-28 shrink-0 truncate text-center font-mono text-xs text-slate-700"
+        className="max-w-28 truncate text-center font-mono text-xs text-slate-700"
         title={revealed ?? undefined}
       >
         {revealed ?? "••••••••"}
@@ -89,7 +89,7 @@ export function PasswordRevealCell({
           )}
         </Button>
       </IconTooltip>
-      {revealed ? (
+      {revealed && (
         <IconTooltip label="Copy password">
           <Button
             type="button"
@@ -97,14 +97,11 @@ export function PasswordRevealCell({
             variant="ghost"
             onClick={copy}
             aria-label="Copy password"
-            className="h-7 w-7"
+            className="h-7 w-7 shrink-0"
           >
             <Copy className="h-3.5 w-3.5 text-slate-600" />
           </Button>
         </IconTooltip>
-      ) : (
-        // Reserve the copy button's space so the column width stays the same.
-        <span aria-hidden className="h-7 w-7 shrink-0" />
       )}
     </div>
   );

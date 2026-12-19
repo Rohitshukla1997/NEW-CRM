@@ -1,6 +1,7 @@
 import "server-only";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
+import { getOrgUnitModel } from "@/models/OrgUnit";
 import { decryptSecret } from "@/lib/crm/pipeline-scope";
 
 export interface DirectorListParams {
@@ -27,6 +28,7 @@ export interface DirectorRow {
   roleCode: "DIRECTOR";
   roleTitle: string;
   hierarchyLevel: number;
+  organizationName: string;
   isActive: boolean;
   hasStoredPassword: boolean;
   createdAt: string;
@@ -53,7 +55,28 @@ export const DIRECTOR_LIST_DEFAULTS = {
   order: "desc",
 } as const;
 
-const SORTABLE = new Set(["name", "email", "roleCode", "hierarchyLevel", "createdAt"]);
+const SORTABLE = new Set([
+  "name",
+  "email",
+  "roleCode",
+  "hierarchyLevel",
+  "orgUnitName",
+  "createdAt",
+]);
+
+/** Distinct active organization names for assigning directors. */
+export async function listOrganizationNames(tenantId: string): Promise<string[]> {
+  const conn = await getCoreConnection();
+  const OrgUnit = getOrgUnitModel(conn);
+  const names = (await OrgUnit.distinct("organizationName", {
+    tenantId,
+    isActive: true,
+  })) as string[];
+  return names
+    .map((n) => (n ?? "").trim())
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+}
 
 /** Callers must have already authorized the actor as SuperAdmin. */
 export async function listDirectors(
@@ -90,12 +113,13 @@ export async function listDirectors(
       { name: { $regex: escaped, $options: "i" } },
       { email: { $regex: escaped, $options: "i" } },
       { roleTitle: { $regex: escaped, $options: "i" } },
+      { orgUnitName: { $regex: escaped, $options: "i" } },
     ];
   }
 
   const [rows, total, directorCount] = await Promise.all([
     User.find(filter)
-      .select("_id name email roleCode roleTitle hierarchyLevel isActive createdAt +passwordEncrypted")
+      .select("_id name email roleCode roleTitle hierarchyLevel orgUnitName isActive createdAt +passwordEncrypted")
       .sort({ [sortField]: order })
       .skip((page - 1) * limit)
       .limit(limit)
@@ -113,6 +137,7 @@ export async function listDirectors(
       roleCode: "DIRECTOR",
       roleTitle: row.roleTitle,
       hierarchyLevel: row.hierarchyLevel,
+      organizationName: row.orgUnitName ?? "",
       isActive: row.isActive,
       hasStoredPassword: Boolean(row.passwordEncrypted),
       createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : "",

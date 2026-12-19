@@ -90,6 +90,7 @@ export async function GET(req: NextRequest) {
       roleTitle: string;
       tier: string;
       hierarchyLevel: number;
+      orgUnitName?: string;
       isActive: boolean;
       children: OrgTreeUser[];
     }
@@ -121,6 +122,7 @@ export async function GET(req: NextRequest) {
         roleTitle: u.roleTitle,
         tier: u.tier,
         hierarchyLevel: u.hierarchyLevel,
+        orgUnitName: u.orgUnitName ?? "",
         isActive: u.isActive,
         children: kids,
       };
@@ -136,6 +138,7 @@ export async function GET(req: NextRequest) {
       roleTitle: u.roleTitle,
       tier: u.tier,
       hierarchyLevel: u.hierarchyLevel,
+      orgUnitName: u.orgUnitName ?? "",
       isActive: u.isActive,
       children: [],
     });
@@ -185,11 +188,21 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // If no L3/L4 linked yet, show active tenant L1 Directors & L2 CEOs
+    // Resolve L1 Director(s): prefer directors explicitly assigned to this organization,
+    // then directors linked via managerId, then unassigned active tenant directors.
+    const assignedDirectors = orgUsers
+      .filter(
+        (u) => u.hierarchyLevel === 1 && u.isActive && u.orgUnitName === orgNameParam
+      )
+      .map(toFlatNode);
     const directors =
-      directorMap.size > 0
-        ? Array.from(directorMap.values())
-        : orgUsers.filter((u) => u.hierarchyLevel === 1 && u.isActive).map(toFlatNode);
+      assignedDirectors.length > 0
+        ? assignedDirectors
+        : directorMap.size > 0
+          ? Array.from(directorMap.values())
+          : orgUsers
+              .filter((u) => u.hierarchyLevel === 1 && u.isActive && !u.orgUnitName)
+              .map(toFlatNode);
     const ceos =
       ceoMap.size > 0
         ? Array.from(ceoMap.values())
