@@ -8,7 +8,6 @@ import {
   Crown,
   FileSpreadsheet,
   FileText,
-  Loader2,
   Pencil,
   Plus,
   Power,
@@ -37,6 +36,10 @@ import { DataTableColumnHeader } from "@/components/ui/data-table-column-header"
 import { useDataTable } from "@/hooks/use-data-table";
 import { exportRowsToPdf } from "@/lib/crm/export-utils";
 import { exportRowsToExcel } from "@/lib/spreadsheet";
+import {
+  ExportColumnsDialog,
+  type ExportFormat,
+} from "@/components/ui/export-columns-dialog";
 import { DirectorImportDialog } from "./director-import-dialog";
 import type {
   DirectorListResult,
@@ -45,6 +48,40 @@ import type {
 
 type DirectorProfile = DirectorRow;
 type DirectorsResponse = DirectorListResult;
+
+/** Columns offered in the export dialog, in output order. */
+const EXPORT_COLUMNS: {
+  key: string;
+  label: string;
+  defaultChecked?: boolean;
+  hint?: string;
+  value: (d: DirectorProfile) => string;
+}[] = [
+  { key: "name", label: "Director", value: (d) => d.name },
+  { key: "email", label: "Username", value: (d) => d.email },
+  {
+    key: "password",
+    label: "Password",
+    defaultChecked: false,
+    hint: "Plain-text login passwords. Keep the file safe.",
+    value: (d) => d.password ?? "Not stored",
+  },
+  { key: "roleTitle", label: "Role", value: (d) => d.roleTitle },
+  { key: "hierarchyLevel", label: "Level", value: (d) => `L${d.hierarchyLevel}` },
+  { key: "isActive", label: "Status", value: (d) => (d.isActive ? "Active" : "Suspended") },
+  {
+    key: "createdAt",
+    label: "Created At",
+    value: (d) =>
+      d.createdAt
+        ? new Date(d.createdAt).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })
+        : "",
+  },
+];
 
 /**
  * Client half of the Directors page. The first page of rows arrives already
@@ -73,7 +110,8 @@ export function DirectorsClient({
   const [editPassword, setEditPassword] = useState("");
 
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [exporting, setExporting] = useState<"excel" | "pdf" | null>(null);
+  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const {
     pagination,
@@ -83,9 +121,11 @@ export function DirectorsClient({
     search,
     setSearch,
     apiParams,
+    reportTotal,
   } = useDataTable({
     storageKey: "novacrm-superadmin-directors",
     initialPageSize: 10,
+    initialTotal: initialData.meta.total,
   });
 
   // The server rendered page 1 with default sort and no search; reuse it for
@@ -112,19 +152,22 @@ export function DirectorsClient({
         const err = (await res.json()) as { reason?: string; error?: string };
         throw new Error(err.reason ?? err.error ?? "Access denied");
       }
-      return (await res.json()) as DirectorsResponse;
+      const json = (await res.json()) as DirectorsResponse;
+      reportTotal(json.meta.total);
+      return json;
     },
   });
 
   /**
    * Exports every director matching the current search and sort (not just
-   * the visible page). Passwords are never included.
+   * the visible page). Passwords are fetched only when that column is picked.
    */
-  const handleExport = async (format: "excel" | "pdf") => {
-    setExporting(format);
+  const handleExport = async (keys: string[], format: ExportFormat) => {
+    setExporting(true);
     try {
       const qs = new URLSearchParams({
         export: "1",
+        ...(keys.includes("password") ? { includePasswords: "1" } : {}),
         search: apiParams.search,
         sort: apiParams.sort ?? "createdAt",
         order: apiParams.order ?? "desc",
@@ -140,29 +183,20 @@ export function DirectorsClient({
         toast.error("No directors to export");
         return;
       }
-      const headers = ["Director", "Username", "Role", "Level", "Status", "Created At"];
-      const rows = all.map((d) => [
-        d.name,
-        d.email,
-        d.roleTitle,
-        `L${d.hierarchyLevel}`,
-        d.isActive ? "Active" : "Suspended",
-        d.createdAt ? new Date(d.createdAt).toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-          year: "numeric",
-        }) : "",
-      ]);
+      const cols = EXPORT_COLUMNS.filter((c) => keys.includes(c.key));
+      const headers = cols.map((c) => c.label);
+      const rows = all.map((d) => cols.map((c) => c.value(d)));
       const stamp = new Date().toISOString().slice(0, 10);
       if (format === "excel") {
         await exportRowsToExcel(`directors-${stamp}.xlsx`, "Directors", headers, rows);
       } else {
         exportRowsToPdf("Directors", `directors-${stamp}.pdf`, headers, rows);
       }
+      setExportFormat(null);
     } catch {
       toast.error("Export failed");
     } finally {
-      setExporting(null);
+      setExporting(false);
     }
   };
 
@@ -494,28 +528,20 @@ export function DirectorsClient({
             variant="outline"
             size="sm"
             className="h-9 gap-1.5 bg-white text-xs"
-            onClick={() => handleExport("excel")}
-            disabled={exporting !== null}
+            onClick={() => setExportFormat("excel")}
+            disabled={exporting}
           >
-            {exporting === "excel" ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <FileSpreadsheet className="h-4 w-4" />
-            )}
+            <FileSpreadsheet className="h-4 w-4" />
             Excel
           </Button>
           <Button
             variant="outline"
             size="sm"
             className="h-9 gap-1.5 bg-white text-xs"
-            onClick={() => handleExport("pdf")}
-            disabled={exporting !== null}
+            onClick={() => setExportFormat("pdf")}
+            disabled={exporting}
           >
-            {exporting === "pdf" ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <FileText className="h-4 w-4" />
-            )}
+            <FileText className="h-4 w-4" />
             PDF
           </Button>
 
@@ -624,6 +650,18 @@ export function DirectorsClient({
         ariaLabel="Director provisioning table"
         bordered
         storageKey="novacrm-superadmin-directors"
+        allowAllRows
+      />
+
+      <ExportColumnsDialog
+        format={exportFormat}
+        onOpenChange={(open) => {
+          if (!open) setExportFormat(null);
+        }}
+        columns={EXPORT_COLUMNS}
+        storageKey="novacrm-superadmin-directors-export-columns"
+        busy={exporting}
+        onConfirm={handleExport}
       />
 
       <DirectorImportDialog

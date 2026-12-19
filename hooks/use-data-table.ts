@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { PaginationState, SortingState } from "@tanstack/react-table";
+import { PAGE_SIZE_ALL } from "@/components/ui/data-table-pagination";
 
 export interface UseDataTableOptions {
   storageKey?: string;
   initialPageSize?: number;
   initialSorting?: SortingState;
+  /** Total known before the first fetch (e.g. server-rendered meta.total). */
+  initialTotal?: number;
 }
 
 export interface DataTableApiParams {
@@ -21,7 +24,16 @@ export function useDataTable({
   storageKey,
   initialPageSize = 10,
   initialSorting = [],
+  initialTotal = 0,
 }: UseDataTableOptions = {}) {
+  // Latest meta.total from the API; used as the limit when "All" is picked.
+  const [knownTotal, setKnownTotal] = useState(initialTotal);
+  // Only grow: a shrinking total (e.g. after a search) needs no refetch, since
+  // a limit above the total still returns every row.
+  const reportTotal = useCallback(
+    (total: number) => setKnownTotal((prev) => (total > prev ? total : prev)),
+    [],
+  );
   const [hasMounted, setHasMounted] = useState(false);
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
@@ -44,7 +56,10 @@ export function useDataTable({
         sorting?: SortingState;
         search?: string;
       };
-      if (typeof parsed.pageSize === "number" && parsed.pageSize > 0) {
+      if (
+        typeof parsed.pageSize === "number" &&
+        (parsed.pageSize > 0 || parsed.pageSize === PAGE_SIZE_ALL)
+      ) {
         setPagination((prev) => ({ ...prev, pageSize: parsed.pageSize! }));
       }
       if (Array.isArray(parsed.sorting)) {
@@ -64,7 +79,7 @@ export function useDataTable({
     const timer = setTimeout(() => {
       setDebouncedSearch(search);
       setPagination((prev) =>
-        prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }
+        prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
       );
     }, 500);
 
@@ -81,7 +96,7 @@ export function useDataTable({
           pageSize: pagination.pageSize,
           sorting,
           search,
-        })
+        }),
       );
     } catch {
       // Ignore storage quota errors
@@ -90,14 +105,21 @@ export function useDataTable({
 
   const apiParams: DataTableApiParams = useMemo(() => {
     const activeSort = sorting[0];
+    const isAll = pagination.pageSize === PAGE_SIZE_ALL;
     return {
-      page: pagination.pageIndex + 1,
-      limit: pagination.pageSize,
+      page: isAll ? 1 : pagination.pageIndex + 1,
+      limit: isAll ? Math.max(1, knownTotal) : pagination.pageSize,
       sort: activeSort?.id,
       order: activeSort ? (activeSort.desc ? "desc" : "asc") : undefined,
       search: debouncedSearch.trim(),
     };
-  }, [pagination.pageIndex, pagination.pageSize, sorting, debouncedSearch]);
+  }, [
+    pagination.pageIndex,
+    pagination.pageSize,
+    sorting,
+    debouncedSearch,
+    knownTotal,
+  ]);
 
   return {
     pagination,
@@ -108,5 +130,10 @@ export function useDataTable({
     setSearch,
     debouncedSearch,
     apiParams,
+    /**
+     * Report meta.total from each response. With "All" selected, a larger
+     * total triggers one more fetch so newly added rows are included.
+     */
+    reportTotal,
   };
 }

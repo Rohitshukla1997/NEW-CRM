@@ -16,30 +16,47 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+/**
+ * Marker page size meaning "All rows". It is never sent to an API:
+ * useDataTable turns it into the latest known total (meta.total).
+ */
+export const PAGE_SIZE_ALL = -1;
+
+const PAGE_SIZES = [10, 20, 30, 50];
+
 interface DataTablePaginationProps<TData> {
   table: Table<TData>;
   totalCount?: number;
+  /** Add an "All" choice to the rows-per-page menu. */
+  allowAllRows?: boolean;
 }
 
 export function DataTablePagination<TData>({
   table,
   totalCount,
+  allowAllRows = false,
 }: DataTablePaginationProps<TData>) {
+  const sizes = allowAllRows ? [...PAGE_SIZES, PAGE_SIZE_ALL] : PAGE_SIZES;
+  const sizeLabel = (size: number) =>
+    size === PAGE_SIZE_ALL ? "All" : String(size);
   const pageIndex = table.getState().pagination.pageIndex;
   const pageSize = table.getState().pagination.pageSize;
   const pageCount = Math.max(table.getPageCount(), 1);
   const resolvedTotal = totalCount ?? table.getFilteredRowModel().rows.length;
+  const isAll = pageSize === PAGE_SIZE_ALL;
 
   return (
     <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-2 py-3 border-t border-slate-100">
       <div className="text-xs text-slate-500 font-medium">
         Showing{" "}
         <span className="font-mono font-semibold text-slate-700">
-          {resolvedTotal === 0 ? 0 : pageIndex * pageSize + 1}
+          {resolvedTotal === 0 ? 0 : isAll ? 1 : pageIndex * pageSize + 1}
         </span>{" "}
         to{" "}
         <span className="font-mono font-semibold text-slate-700">
-          {Math.min((pageIndex + 1) * pageSize, resolvedTotal)}
+          {isAll
+            ? resolvedTotal
+            : Math.min((pageIndex + 1) * pageSize, resolvedTotal)}
         </span>{" "}
         of{" "}
         <span className="font-mono font-semibold text-slate-700">
@@ -56,12 +73,14 @@ export function DataTablePagination<TData>({
             onValueChange={(value) => table.setPageSize(Number(value))}
           >
             <SelectTrigger className="h-8 w-[68px] text-xs bg-white border-slate-200">
-              <SelectValue placeholder={pageSize} />
+              <SelectValue>
+                {(value: string) => sizeLabel(Number(value))}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent side="top">
-              {[10, 20, 30, 50].map((size) => (
+              {sizes.map((size) => (
                 <SelectItem key={size} value={`${size}`} className="text-xs">
-                  {size}
+                  {sizeLabel(size)}
                 </SelectItem>
               ))}
             </SelectContent>
@@ -69,9 +88,8 @@ export function DataTablePagination<TData>({
         </div>
 
         <div className="text-xs font-medium text-slate-700">
-          Page{" "}
-          <span className="font-mono font-semibold">{pageIndex + 1}</span> of{" "}
-          <span className="font-mono font-semibold">{pageCount}</span>
+          Page <span className="font-mono font-semibold">{pageIndex + 1}</span>{" "}
+          of <span className="font-mono font-semibold">{pageCount}</span>
         </div>
 
         <div className="flex items-center gap-1">

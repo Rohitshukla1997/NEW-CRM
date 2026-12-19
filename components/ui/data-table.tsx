@@ -32,7 +32,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { DataTablePagination } from "@/components/ui/data-table-pagination";
+import {
+  DataTablePagination,
+  PAGE_SIZE_ALL,
+} from "@/components/ui/data-table-pagination";
 import { DataTableViewOptions } from "@/components/ui/data-table-view-options";
 
 interface DataTableProps<TData, TValue> {
@@ -57,6 +60,8 @@ interface DataTableProps<TData, TValue> {
   resizable?: boolean;
   /** When set, column widths are remembered in localStorage under this key. */
   storageKey?: string;
+  /** Offer "All" in rows-per-page (requested as limit = meta.total). */
+  allowAllRows?: boolean;
 }
 
 type ColumnWidths = Record<string, number>;
@@ -147,6 +152,7 @@ export function DataTable<TData, TValue>({
   bordered = false,
   resizable = true,
   storageKey,
+  allowAllRows = false,
 }: DataTableProps<TData, TValue>) {
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const { widths, setDraft, commit } = useColumnWidths(storageKey);
@@ -154,7 +160,9 @@ export function DataTable<TData, TValue>({
 
   const resolvedPageCount =
     pageCount ??
-    (totalCount !== undefined
+    (pagination.pageSize === PAGE_SIZE_ALL
+      ? 1
+      : totalCount !== undefined
       ? Math.max(1, Math.ceil(totalCount / pagination.pageSize))
       : 1);
 
@@ -380,7 +388,12 @@ export function DataTable<TData, TValue>({
           </TableHeader>
           <TableBody>
             {isLoading ? (
-              Array.from({ length: Math.min(pagination.pageSize, 6) }).map(
+              Array.from({
+                length:
+                  pagination.pageSize === PAGE_SIZE_ALL
+                    ? 6
+                    : Math.min(pagination.pageSize, 6),
+              }).map(
                 (_, idx) => (
                   <TableRow key={`skeleton-${idx}`}>
                     {visibleColumnIds.map((columnId) => (
@@ -435,7 +448,11 @@ export function DataTable<TData, TValue>({
         </Table>
       </div>
 
-      <DataTablePagination table={table} totalCount={totalCount} />
+      <DataTablePagination
+        table={table}
+        totalCount={totalCount}
+        allowAllRows={allowAllRows}
+      />
     </div>
   );
 }

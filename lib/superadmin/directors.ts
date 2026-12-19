@@ -1,6 +1,7 @@
 import "server-only";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
+import { decryptSecret } from "@/lib/crm/pipeline-scope";
 
 export interface DirectorListParams {
   tenantId: string;
@@ -11,9 +12,11 @@ export interface DirectorListParams {
   order?: "asc" | "desc";
   /** Return every matching row (up to EXPORT_MAX_ROWS) instead of one page. */
   all?: boolean;
+  /** With `all`: include decrypted passwords (export only). */
+  includePasswords?: boolean;
 }
 
-/** Safety cap on export size. */
+/** Safety cap on export size and on the "All" page size (PAGE_SIZE_ALL in data-table-pagination). */
 export const EXPORT_MAX_ROWS = 5000;
 
 /** Plain-JSON shape shared by the API route and the server-rendered page. */
@@ -27,6 +30,8 @@ export interface DirectorRow {
   isActive: boolean;
   hasStoredPassword: boolean;
   createdAt: string;
+  /** Only present on exports that asked for passwords; null when none is stored. */
+  password?: string | null;
 }
 
 export interface DirectorListResult {
@@ -64,7 +69,7 @@ export async function listDirectors(
   const limit = params.all
     ? EXPORT_MAX_ROWS
     : Number.isFinite(rawLimit)
-      ? Math.min(50, Math.max(1, Math.floor(rawLimit)))
+      ? Math.min(EXPORT_MAX_ROWS, Math.max(1, Math.floor(rawLimit)))
       : DIRECTOR_LIST_DEFAULTS.limit;
   const search = (params.search ?? "").trim();
   const sortField =
@@ -111,6 +116,9 @@ export async function listDirectors(
       isActive: row.isActive,
       hasStoredPassword: Boolean(row.passwordEncrypted),
       createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : "",
+      ...(params.all && params.includePasswords
+        ? { password: decryptSecret(row.passwordEncrypted ?? "") || null }
+        : {}),
     })),
     meta: {
       page,

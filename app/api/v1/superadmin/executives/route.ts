@@ -111,6 +111,9 @@ export async function GET(req: NextRequest) {
     tenantId: guard.user.tenantId,
     // ?export=1 returns every matching row (same search/sort) for Excel/PDF export.
     all: searchParams.get("export") === "1",
+    includePasswords:
+      searchParams.get("export") === "1" &&
+      searchParams.get("includePasswords") === "1",
     page: Number(searchParams.get("page") ?? 1),
     limit: Number(searchParams.get("limit") ?? 10),
     search: searchParams.get("search") ?? "",
