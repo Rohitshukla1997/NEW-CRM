@@ -5,6 +5,7 @@ import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
 import { getAuditEventModel } from "@/models/AuditEvent";
 import { guardApiRoute } from "@/lib/auth/policy";
+import { decryptSecret, encryptSecret } from "@/lib/crm/pipeline-scope";
 import type { DepartmentCode } from "@/types/auth.types";
 
 const MEMBER_TIERS = ["MANAGER", "TEAM_LEAD", "STAFF"] as const;
@@ -281,6 +282,28 @@ export async function GET(req: NextRequest) {
   if (allowedIds) {
     filter._id = { $in: Array.from(allowedIds) };
   }
+
+  // Single-credential reveal: ?revealId=<memberId>
+  const revealId = searchParams.get("revealId");
+  if (revealId) {
+    if (allowedIds && !allowedIds.has(revealId)) {
+      return NextResponse.json({ error: "Member not found" }, { status: 404 });
+    }
+    const target = await User.findOne({
+      _id: revealId,
+      tenantId: guard.user.tenantId,
+      hierarchyLevel: { $in: [5, 6, 7] },
+    })
+      .select("+passwordEncrypted email")
+      .lean();
+    if (!target) {
+      return NextResponse.json({ error: "Member not found" }, { status: 404 });
+    }
+    const password = decryptSecret(target.passwordEncrypted ?? "");
+    return NextResponse.json({
+      data: { username: target.email, password: password || null },
+    });
+  }
   if (tierFilter !== "ALL" && MEMBER_TIERS.includes(tierFilter as MemberTier)) {
     filter.tier = tierFilter;
   } else if (tiersParam) {
@@ -314,7 +337,7 @@ export async function GET(req: NextRequest) {
 
   const [rows, total] = await Promise.all([
     User.find(filter)
-      .select("-passwordHash")
+      .select("+passwordEncrypted -passwordHash")
       .sort({ [sortField]: order, createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
@@ -323,10 +346,11 @@ export async function GET(req: NextRequest) {
   ]);
 
   const nodeById = new Map(allScopeNodes.map((n) => [String(n._id), n]));
-  const enrichedRows = rows.map((r) => {
+  const enrichedRows = rows.map(({ passwordEncrypted, ...r }) => {
     const mgr = r.managerId ? nodeById.get(String(r.managerId)) : undefined;
     return {
       ...r,
+      hasStoredPassword: Boolean(passwordEncrypted),
       reportingTo: r.managerId ? String(r.managerId) : "",
       reportingToName: mgr?.name ?? "",
       reportingToTier: mgr?.tier ?? "",
@@ -479,6 +503,7 @@ export async function POST(req: NextRequest) {
     email: normalizedEmail,
     mobile: parsed.data.mobile ?? "",
     passwordHash,
+    passwordEncrypted: encryptSecret(parsed.data.password),
     roleCode: (parsed.data.roleCode ?? defaultRoleCode(parsed.data.tier)).toUpperCase().trim(),
     roleTitle: parsed.data.roleTitle.trim(),
     department: resolvedDept,
@@ -573,6 +598,7 @@ export async function PATCH(req: NextRequest) {
   if (typeof parsed.data.isActive === "boolean") updates.isActive = parsed.data.isActive;
   if (parsed.data.newPassword) {
     updates.passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
+    updates.passwordEncrypted = encryptSecret(parsed.data.newPassword);
     updates.mustChangePassword = true;
   }
 

@@ -693,7 +693,6 @@ export function DirectorsClient({
         searchPlaceholder="Search Director..."
         isLoading={isLoading}
         ariaLabel="Director provisioning table"
-        bordered
         storageKey="novacrm-superadmin-directors"
         allowAllRows
       />

@@ -15,6 +15,15 @@ interface ScopeUserNode {
   managerId?: unknown;
 }
 
+/** Separates action and resourceType in an Action-column filter value. */
+const ACTION_SEPARATOR = "::";
+const FACET_LIMIT = 500;
+const SORTABLE_FIELDS = new Set(["createdAt", "actorEmail"]);
+
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function collectDescendantIds(rootId: string, nodes: ScopeUserNode[]): Set<string> {
   const byManager = new Map<string, string[]>();
   for (const n of nodes) {
@@ -46,12 +55,23 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const page = Math.max(1, Number(searchParams.get("page") ?? 1));
-  const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") ?? 20)));
+  const limit = Math.min(500, Math.max(1, Number(searchParams.get("limit") ?? 20)));
   const search = (searchParams.get("search") ?? "").trim();
-  const decision = (searchParams.get("decision") ?? "").trim();
   const levelParam = (searchParams.get("level") ?? "").trim();
   const actorIdParam = (searchParams.get("actorId") ?? "").trim();
   const branchRootId = (searchParams.get("branchRootId") ?? "").trim();
+  // Excel-style column filters (repeatable params, empty = no filter).
+  const actorEmails = searchParams.getAll("actor");
+  const actionPairs = searchParams.getAll("actionResource");
+  const reasons = searchParams.getAll("reason");
+  const decisions = searchParams
+    .getAll("decision")
+    .filter((d) => d === "ALLOW" || d === "DENY");
+  const from = searchParams.get("from");
+  const to = searchParams.get("to");
+  const sortParam = searchParams.get("sort") ?? "";
+  const sortField = SORTABLE_FIELDS.has(sortParam) ? sortParam : "createdAt";
+  const sortOrder = searchParams.get("order") === "asc" ? 1 : -1;
 
   const conn = await getCoreConnection();
   const AuditEvent = getAuditEventModel(conn);
@@ -131,27 +151,100 @@ export async function GET(req: NextRequest) {
     filter.actorId = { $in: scopedActorIds };
   }
 
-  if (decision === "ALLOW" || decision === "DENY") {
-    filter.decision = decision;
-  }
-  if (search) {
-    filter.$or = [
-      { actorEmail: { $regex: search, $options: "i" } },
-      { action: { $regex: search, $options: "i" } },
-      { resourceType: { $regex: search, $options: "i" } },
-      { reason: { $regex: search, $options: "i" } },
-      { correlationId: { $regex: search, $options: "i" } },
-    ];
-  }
+  // Facet values come from the scope alone, so a filter never hides its own
+  // other choices (as in Excel).
+  const scopeFilter = AuditEvent.find({ ...filter }).cast();
 
-  const [rows, total] = await Promise.all([
+  const and: Record<string, unknown>[] = [];
+  if (decisions.length > 0) filter.decision = { $in: decisions };
+  if (actorEmails.length > 0) filter.actorEmail = { $in: actorEmails };
+  if (reasons.length > 0) filter.reason = { $in: reasons };
+  if (actionPairs.length > 0) {
+    and.push({
+      $or: actionPairs.map((pair) => {
+        const [action, resourceType = ""] = pair.split(ACTION_SEPARATOR);
+        return { action, resourceType };
+      }),
+    });
+  }
+  const createdAt: Record<string, Date> = {};
+  const fromDate = from ? new Date(from) : null;
+  const toDate = to ? new Date(to) : null;
+  if (fromDate && !Number.isNaN(fromDate.getTime())) createdAt.$gte = fromDate;
+  if (toDate && !Number.isNaN(toDate.getTime())) createdAt.$lte = toDate;
+  if (Object.keys(createdAt).length > 0) filter.createdAt = createdAt;
+  if (search) {
+    const pattern = { $regex: escapeRegex(search), $options: "i" };
+    and.push({
+      $or: [
+        { actorEmail: pattern },
+        { action: pattern },
+        { resourceType: pattern },
+        { reason: pattern },
+        { correlationId: pattern },
+      ],
+    });
+  }
+  if (and.length > 0) filter.$and = and;
+
+  const sort: Record<string, 1 | -1> = { [sortField]: sortOrder };
+  if (sortField !== "createdAt") sort.createdAt = -1;
+
+  const [rows, total, facetResult] = await Promise.all([
     AuditEvent.find(filter)
-      .sort({ createdAt: -1 })
+      .sort(sort)
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
     AuditEvent.countDocuments(filter),
+    AuditEvent.aggregate<{
+      actor: { _id: string }[];
+      action: { _id: { action: string; resourceType: string } }[];
+      reason: { _id: string }[];
+    }>([
+      { $match: scopeFilter },
+      {
+        $facet: {
+          actor: [
+            { $group: { _id: "$actorEmail" } },
+            { $sort: { _id: 1 } },
+            { $limit: FACET_LIMIT },
+          ],
+          action: [
+            {
+              $group: {
+                _id: { action: "$action", resourceType: "$resourceType" },
+              },
+            },
+            { $sort: { "_id.action": 1, "_id.resourceType": 1 } },
+            { $limit: FACET_LIMIT },
+          ],
+          reason: [
+            { $group: { _id: "$reason" } },
+            { $sort: { _id: 1 } },
+            { $limit: FACET_LIMIT },
+          ],
+        },
+      },
+    ]),
   ]);
+
+  const facetDoc = facetResult[0] ?? { actor: [], action: [], reason: [] };
+  const facets = {
+    actor: facetDoc.actor.map((f) => ({
+      value: f._id ?? "",
+      label: f._id || "system",
+    })),
+    actionResource: facetDoc.action.map((f) => ({
+      value: `${f._id.action}${ACTION_SEPARATOR}${f._id.resourceType}`,
+      label: `${f._id.action} · ${f._id.resourceType}`,
+    })),
+    reason: facetDoc.reason.map((f) => ({ value: f._id, label: f._id })),
+    decision: [
+      { value: "ALLOW", label: "ALLOW" },
+      { value: "DENY", label: "DENY" },
+    ],
+  };
 
   const enrichedRows = rows.map((r) => {
     const actor = r.actorId ? userById.get(String(r.actorId)) : undefined;
@@ -172,6 +265,7 @@ export async function GET(req: NextRequest) {
       total,
       totalPages: Math.max(1, Math.ceil(total / limit)),
     },
+    facets,
     options: {
       actors: visibleUsers.map((u) => ({
         _id: String(u._id),

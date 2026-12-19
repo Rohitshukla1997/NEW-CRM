@@ -29,14 +29,17 @@ interface DataTablePaginationProps<TData> {
   totalCount?: number;
   /** Add an "All" choice to the rows-per-page menu. */
   allowAllRows?: boolean;
+  /** Rows-per-page choices; defaults to PAGE_SIZES. */
+  pageSizes?: number[];
 }
 
 export function DataTablePagination<TData>({
   table,
   totalCount,
   allowAllRows = false,
+  pageSizes = PAGE_SIZES,
 }: DataTablePaginationProps<TData>) {
-  const sizes = allowAllRows ? [...PAGE_SIZES, PAGE_SIZE_ALL] : PAGE_SIZES;
+  const sizes = allowAllRows ? [...pageSizes, PAGE_SIZE_ALL] : pageSizes;
   const sizeLabel = (size: number) =>
     size === PAGE_SIZE_ALL ? "All" : String(size);
   const pageIndex = table.getState().pagination.pageIndex;

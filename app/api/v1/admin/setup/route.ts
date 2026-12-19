@@ -430,9 +430,11 @@ export async function POST(req: NextRequest) {
     if (!unit) {
       return NextResponse.json({ error: "Selected OrgUnit not found" }, { status: 400 });
     }
-    if (parsed.data.tier === "CSUITE") {
+    if (parsed.data.tier === "CEO" || parsed.data.tier === "CSUITE") {
       orgUnitName = unit.organizationName || unit.name;
-      resolvedDepartment = orgUnitName.toUpperCase().trim();
+      if (parsed.data.tier === "CSUITE") {
+        resolvedDepartment = orgUnitName.toUpperCase().trim();
+      }
     } else {
       orgUnitName = unit.organizationName
         ? `${unit.name} — ${unit.organizationName}`
@@ -616,9 +618,11 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Selected OrgUnit not found" }, { status: 400 });
       }
       updates.orgUnitId = unit._id;
-      if (nextTier === "CSUITE") {
+      if (nextTier === "CEO" || nextTier === "CSUITE") {
         updates.orgUnitName = unit.organizationName || unit.name;
-        updates.department = String(updates.orgUnitName).toUpperCase().trim();
+        if (nextTier === "CSUITE") {
+          updates.department = String(updates.orgUnitName).toUpperCase().trim();
+        }
       } else {
         updates.orgUnitName = unit.organizationName
           ? `${unit.name} — ${unit.organizationName}`

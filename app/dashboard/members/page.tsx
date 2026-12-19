@@ -19,6 +19,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
+import { PasswordRevealCell } from "@/components/ui/password-reveal-cell";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -54,6 +56,7 @@ interface MemberRow {
   reportingToName?: string;
   reportingToTier?: string;
   isActive: boolean;
+  hasStoredPassword?: boolean;
   createdAt: string;
 }
 
@@ -437,23 +440,95 @@ export default function MemberManagementPage() {
         header: ({ column }) => (
           <DataTableColumnHeader
             column={column}
-            title="Member"
+            title="Name"
             className="justify-center"
           />
         ),
         cell: ({ row }) => (
-          <div className="text-center">
-            <p className="font-semibold text-slate-900">{row.original.name}</p>
-            <p className="text-xs text-slate-500 font-mono">
-              {row.original.email}
-            </p>
-            {(row.original.employeeId || row.original.mobile) && (
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {row.original.employeeId ?? ""}
-                {row.original.employeeId && row.original.mobile ? " · " : ""}
-                {row.original.mobile ?? ""}
-              </p>
-            )}
+          <div className="text-center text-sm font-semibold text-slate-900 whitespace-nowrap">
+            {row.original.name}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "employeeId",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Employee ID
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            {row.original.employeeId || <span className="text-slate-400">—</span>}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "email",
+        header: ({ column }) => (
+          <DataTableColumnHeader
+            column={column}
+            title="Email"
+            className="justify-center"
+          />
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-700 whitespace-nowrap">
+            {row.original.email}
+          </div>
+        ),
+      },
+      {
+        id: "password",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Password
+          </div>
+        ),
+        cell: ({ row }) => (
+          <PasswordRevealCell
+            key={`${row.original._id}-${String(Boolean(row.original.hasStoredPassword))}`}
+            revealUrl={`/api/v1/members?revealId=${encodeURIComponent(row.original._id)}`}
+            hasStoredPassword={Boolean(row.original.hasStoredPassword)}
+          />
+        ),
+      },
+      {
+        accessorKey: "mobile",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Mobile
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            {row.original.mobile || <span className="text-slate-400">—</span>}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "roleTitle",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Role
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-700 whitespace-nowrap">
+            {row.original.roleTitle}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "tier",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Tier
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            {row.original.tier}
           </div>
         ),
       },
@@ -462,42 +537,57 @@ export default function MemberManagementPage() {
         header: ({ column }) => (
           <DataTableColumnHeader
             column={column}
-            title="Role & Level"
+            title="Level"
             className="justify-center"
           />
         ),
         cell: ({ row }) => (
-          <div className="flex justify-center">
-            <Badge variant="outline" className="text-xs font-semibold">
-              L{row.original.hierarchyLevel} · {row.original.tier} ·{" "}
-              {row.original.roleTitle}
-            </Badge>
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            L{row.original.hierarchyLevel}
           </div>
         ),
       },
       {
         accessorKey: "reportingToName",
         header: () => (
-          <div className="text-center text-xs font-semibold text-slate-700">
-            Reporting To & Team
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Reporting To
           </div>
         ),
         cell: ({ row }) => (
-          <div className="text-center text-xs">
-            <p className="font-semibold text-slate-800">
-              {row.original.reportingToName
-                ? `Reports to: ${row.original.reportingToName}`
-                : "Top-Level"}
-            </p>
-            {row.original.teamName && (
-              <p className="text-[11px] text-blue-600 font-medium mt-0.5">
-                Team: {row.original.teamName}
-              </p>
+          <div className="text-center text-sm text-slate-800 whitespace-nowrap">
+            {row.original.reportingToName || (
+              <span className="text-slate-400">—</span>
             )}
-            {row.original.orgUnitName && (
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {row.original.orgUnitName}
-              </p>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "orgUnitName",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Org Unit
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-700 whitespace-nowrap">
+            {row.original.orgUnitName || (
+              <span className="text-slate-400">—</span>
+            )}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "teamName",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Team
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-700 whitespace-nowrap">
+            {row.original.teamName || (
+              <span className="text-slate-400">—</span>
             )}
           </div>
         ),
@@ -534,7 +624,7 @@ export default function MemberManagementPage() {
           />
         ),
         cell: ({ row }) => (
-          <div className="text-center text-xs text-slate-600">
+          <div className="text-center text-xs text-slate-600 whitespace-nowrap">
             {row.original.createdAt
               ? new Date(row.original.createdAt).toLocaleDateString("en-US", {
                   month: "short",
@@ -774,8 +864,7 @@ export default function MemberManagementPage() {
 
                     <div className="space-y-1">
                       <Label className="text-xs font-semibold">Password</Label>
-                      <Input
-                        type="password"
+                      <PasswordInput
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Min 6 chars"
@@ -999,8 +1088,7 @@ export default function MemberManagementPage() {
               <Label className="text-xs font-semibold">
                 New Password (Optional)
               </Label>
-              <Input
-                type="password"
+              <PasswordInput
                 value={editPassword}
                 onChange={(e) => setEditPassword(e.target.value)}
                 placeholder="Leave blank to keep existing"

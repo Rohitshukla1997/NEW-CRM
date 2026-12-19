@@ -446,7 +446,12 @@ export function AdminSetupClient({
         roleCode: tier === "CEO" ? "CEO" : roleCode,
         roleTitle: tier === "CEO" ? "Chief Executive Officer" : roleTitle,
         department: tier === "CEO" ? "GOVERNANCE" : department,
-        orgUnitId: tier === "CEO" ? null : orgUnitId || orgUnits[0]?._id || null,
+        orgUnitId:
+          orgUnitId ||
+          (tier === "CEO" || tier === "CSUITE"
+            ? organizationOptions[0]?.value
+            : orgUnits[0]?._id) ||
+          null,
       }),
     });
 
@@ -508,7 +513,12 @@ export function AdminSetupClient({
       roleCode: editTier === "CEO" ? "CEO" : editRoleCode,
       roleTitle: editTier === "CEO" ? "Chief Executive Officer" : editRoleTitle,
       department: editTier === "CEO" ? "GOVERNANCE" : editDepartment,
-      orgUnitId: editTier === "CEO" ? null : editOrgUnitId || null,
+      orgUnitId:
+        editOrgUnitId ||
+        (editTier === "CEO" || editTier === "CSUITE"
+          ? organizationOptions[0]?.value
+          : null) ||
+        null,
     };
     if (editPassword.trim().length >= 6) {
       body.newPassword = editPassword.trim();
@@ -997,7 +1007,7 @@ export function AdminSetupClient({
                 </div>
               )}
 
-              {tier === "CSUITE" && (() => {
+              {(tier === "CEO" || tier === "CSUITE") && (() => {
                 const activeOrgId = orgUnitId || organizationOptions[0]?.value || "";
                 const fallbackLabel =
                   selectedOrgUnitLabel ||
@@ -1149,7 +1159,6 @@ export function AdminSetupClient({
         searchPlaceholder="Search CEO, C-Suite, Dept Head, Org Unit..."
         isLoading={isLoading}
         ariaLabel="Admin setup table"
-        bordered
         storageKey="novacrm-admin-setup"
       />
 
@@ -1286,7 +1295,7 @@ export function AdminSetupClient({
               </div>
             )}
 
-            {editTier === "CSUITE" && (() => {
+            {(editTier === "CEO" || editTier === "CSUITE") && (() => {
               const activeEditOrgId = editOrgUnitId || organizationOptions[0]?.value || "";
               const fallbackEditLabel =
                 editOrgUnitLabel ||
