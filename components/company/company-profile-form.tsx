@@ -9,6 +9,8 @@ import {
   Building2,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   FileText,
   Landmark,
   Loader2,
@@ -251,6 +253,8 @@ export function CompanyProfileForm({
   const [bankSaving, setBankSaving] = useState(false);
   const [deleteBankTarget, setDeleteBankTarget] = useState<BankAccountRow | null>(null);
   const [bankDeleting, setBankDeleting] = useState(false);
+  const [revealedAccounts, setRevealedAccounts] = useState<Record<string, string>>({});
+  const [revealingAccountId, setRevealingAccountId] = useState<string | null>(null);
 
   const isDirty = useMemo(
     () => JSON.stringify(form) !== initialSnapshot || (mode === "create" && bankAccounts.length > 0),
@@ -688,10 +692,52 @@ export function CompanyProfileForm({
         const listJson = await listRes.json();
         setBankAccounts(listJson.data || []);
       }
+      if (editingBankId) {
+        setRevealedAccounts((prev) => {
+          if (!prev[editingBankId]) return prev;
+          const next = { ...prev };
+          delete next[editingBankId];
+          return next;
+        });
+      }
       setBankDialogOpen(false);
       toast.success(editingBankId ? "Bank account updated" : "Bank account added");
     } finally {
       setBankSaving(false);
+    }
+  };
+
+  const toggleRevealAccount = async (acc: BankAccountRow) => {
+    if (revealedAccounts[acc._id]) {
+      setRevealedAccounts((prev) => {
+        const next = { ...prev };
+        delete next[acc._id];
+        return next;
+      });
+      return;
+    }
+
+    if (mode === "create" || acc._pendingAccountNumber) {
+      if (acc._pendingAccountNumber) {
+        setRevealedAccounts((prev) => ({ ...prev, [acc._id]: acc._pendingAccountNumber! }));
+      }
+      return;
+    }
+
+    if (!companyId) return;
+    setRevealingAccountId(acc._id);
+    try {
+      const res = await fetch(`/api/v1/marg/companies/${companyId}/bank-accounts/${acc._id}/reveal`);
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.accountNumber) {
+        toast.error(json.error || "Failed to reveal account number");
+        return;
+      }
+      setRevealedAccounts((prev) => ({ ...prev, [acc._id]: json.accountNumber }));
+    } catch {
+      toast.error("Failed to reveal account number");
+    } finally {
+      setRevealingAccountId(null);
     }
   };
 
@@ -1291,7 +1337,8 @@ export function CompanyProfileForm({
                     <thead className="border-b border-slate-200 bg-slate-50 text-left text-slate-600">
                       <tr>
                         <th className="border-r border-slate-200 px-3 py-2.5">Account Holder</th>
-                        <th className="border-r border-slate-200 px-3 py-2.5">Bank / Branch</th>
+                        <th className="border-r border-slate-200 px-3 py-2.5">Bank</th>
+                        <th className="border-r border-slate-200 px-3 py-2.5">Branch</th>
                         <th className="border-r border-slate-200 px-3 py-2.5">Account Number</th>
                         <th className="border-r border-slate-200 px-3 py-2.5">IFSC</th>
                         <th className="border-r border-slate-200 px-3 py-2.5">Type</th>
@@ -1305,12 +1352,35 @@ export function CompanyProfileForm({
                           <td className="border-r border-slate-200 px-3 py-2.5 font-medium text-slate-900">
                             {acc.accountHolderName}
                           </td>
-                          <td className="border-r border-slate-200 px-3 py-2.5">
-                            <div className="font-medium text-slate-800">{acc.bankName}</div>
-                            {acc.branchName && <div className="text-[11px] text-slate-500">{acc.branchName}</div>}
+                          <td className="border-r border-slate-200 px-3 py-2.5 font-medium text-slate-800">
+                            {acc.bankName}
+                          </td>
+                          <td className="border-r border-slate-200 px-3 py-2.5 text-slate-600">
+                            {acc.branchName || "—"}
                           </td>
                           <td className="border-r border-slate-200 px-3 py-2.5 font-mono text-slate-700">
-                            {acc.accountNumberMasked || maskAccountNumber(acc.accountNumberLast4)}
+                            <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                              <span>
+                                {revealedAccounts[acc._id] ||
+                                  acc.accountNumberMasked ||
+                                  maskAccountNumber(acc.accountNumberLast4)}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleRevealAccount(acc)}
+                                disabled={revealingAccountId === acc._id}
+                                title={revealedAccounts[acc._id] ? "Hide account number" : "View account number"}
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:opacity-50"
+                              >
+                                {revealingAccountId === acc._id ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : revealedAccounts[acc._id] ? (
+                                  <EyeOff className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Eye className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                            </div>
                           </td>
                           <td className="border-r border-slate-200 px-3 py-2.5 font-mono text-slate-700">
                             {acc.ifscCode}
