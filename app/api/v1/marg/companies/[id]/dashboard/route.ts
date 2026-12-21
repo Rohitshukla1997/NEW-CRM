@@ -5,6 +5,7 @@ import { guardApiRoute } from "@/lib/auth/policy";
 import {
   getMargBillModel,
   getMargCashBankModel,
+  getMargCompanyBankAccountModel,
   getMargCompanyModel,
   getMargItemModel,
   getMargLedgerModel,
@@ -14,6 +15,7 @@ import { getMargProformaModel } from "@/models/MargProforma";
 import { getMargGstRecordModel } from "@/models/MargGstRecord";
 import { getMargExpenseModel } from "@/models/MargExpense";
 import { round2 } from "@/lib/marg/decimal";
+import { maskAccountNumber } from "@/lib/company/profile";
 
 export async function GET(
   req: NextRequest,
@@ -73,6 +75,25 @@ export async function GET(
         .lean(),
     ]);
 
+    const [parentCompany, bankDocs] = await Promise.all([
+      company.parentCompanyId
+        ? getMargCompanyModel(conn)
+            .findOne({ _id: company.parentCompanyId, tenantId: guard.user.tenantId })
+            .select("_id name abbreviation companyCode")
+            .lean()
+        : null,
+      getMargCompanyBankAccountModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId, isActive: true })
+        .sort({ isDefault: -1, createdAt: 1 })
+        .select("-accountNumberEncrypted")
+        .lean(),
+    ]);
+
+    const bankAccounts = bankDocs.map((acc) => ({
+      ...acc,
+      accountNumberMasked: maskAccountNumber(acc.accountNumberLast4),
+    }));
+
     const salesBills = bills.filter((b) => b.billType === "SALES");
     const purchaseBills = bills.filter((b) => b.billType === "PURCHASE");
 
@@ -117,6 +138,8 @@ export async function GET(
 
     return NextResponse.json({
       company,
+      parentCompany,
+      bankAccounts,
       stats: {
         totalSales,
         totalReceivable,

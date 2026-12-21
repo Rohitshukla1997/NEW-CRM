@@ -1,16 +1,54 @@
 import { Schema, type Connection, type Model, type Types } from "mongoose";
 
+export type MargGstCategory =
+  | "REGISTERED_REGULAR"
+  | "REGISTERED_COMPOSITION"
+  | "UNREGISTERED"
+  | "SEZ"
+  | "OVERSEAS"
+  | "DEEMED_EXPORT"
+  | "UIN_HOLDER"
+  | "TAX_DEDUCTOR"
+  | "TAX_COLLECTOR"
+  | "INPUT_SERVICE_DISTRIBUTOR";
+
+export interface IMargCompanyStructuredAddress {
+  line1: string;
+  line2: string;
+  city: string;
+  district: string;
+  state: string;
+  stateCode: string;
+  postalCode: string;
+  country: string;
+}
+
 export interface IMargCompany {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   companyCode: string;
   name: string;
+  abbreviation?: string;
+  parentCompanyId?: Types.ObjectId | null;
+  country?: string;
+  defaultCurrency?: string;
+  companyLogo?: string;
+  description?: string;
   gstin: string;
+  pan?: string;
+  defaultGstRate?: number;
+  gstCategory?: MargGstCategory;
+  dateOfEstablishment?: Date | null;
+  dateOfIncorporation?: Date | null;
+  registrationDetails?: string;
   financialYear: string;
   state: string;
   address: string;
+  structuredAddress?: IMargCompanyStructuredAddress;
   phone: string;
   email: string;
+  fax?: string;
+  website?: string;
   currency: string;
   isDefault: boolean;
   negativeStockPolicy?: "BLOCK" | "WARN" | "ALLOW";
@@ -22,12 +60,51 @@ const MargCompanySchema = new Schema<IMargCompany>(
     tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
     companyCode: { type: String, required: true, trim: true },
     name: { type: String, required: true, trim: true },
-    gstin: { type: String, default: "", trim: true },
+    abbreviation: { type: String, default: "", trim: true, uppercase: true },
+    parentCompanyId: { type: Schema.Types.ObjectId, ref: "MargCompany", default: null, index: true },
+    country: { type: String, default: "India", trim: true },
+    defaultCurrency: { type: String, default: "INR", trim: true, uppercase: true },
+    companyLogo: { type: String, default: "" },
+    description: { type: String, default: "", trim: true },
+    gstin: { type: String, default: "", trim: true, uppercase: true },
+    pan: { type: String, default: "", trim: true, uppercase: true },
+    defaultGstRate: { type: Number, default: 18 },
+    gstCategory: {
+      type: String,
+      enum: [
+        "REGISTERED_REGULAR",
+        "REGISTERED_COMPOSITION",
+        "UNREGISTERED",
+        "SEZ",
+        "OVERSEAS",
+        "DEEMED_EXPORT",
+        "UIN_HOLDER",
+        "TAX_DEDUCTOR",
+        "TAX_COLLECTOR",
+        "INPUT_SERVICE_DISTRIBUTOR",
+      ],
+      default: "UNREGISTERED",
+    },
+    dateOfEstablishment: { type: Date, default: null },
+    dateOfIncorporation: { type: Date, default: null },
+    registrationDetails: { type: String, default: "", trim: true },
     financialYear: { type: String, default: "2026-2027" },
     state: { type: String, default: "" },
     address: { type: String, default: "" },
-    phone: { type: String, default: "" },
-    email: { type: String, default: "" },
+    structuredAddress: {
+      line1: { type: String, default: "", trim: true },
+      line2: { type: String, default: "", trim: true },
+      city: { type: String, default: "", trim: true },
+      district: { type: String, default: "", trim: true },
+      state: { type: String, default: "", trim: true },
+      stateCode: { type: String, default: "", trim: true },
+      postalCode: { type: String, default: "", trim: true },
+      country: { type: String, default: "India", trim: true },
+    },
+    phone: { type: String, default: "", trim: true },
+    email: { type: String, default: "", trim: true },
+    fax: { type: String, default: "", trim: true },
+    website: { type: String, default: "", trim: true },
     currency: { type: String, default: "INR" },
     isDefault: { type: Boolean, default: false },
     negativeStockPolicy: { type: String, enum: ["BLOCK", "WARN", "ALLOW"], default: "BLOCK" },
@@ -43,6 +120,60 @@ const MargCompanySchema = new Schema<IMargCompany>(
     ],
   },
   { timestamps: true }
+);
+
+MargCompanySchema.index(
+  { tenantId: 1, abbreviation: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { abbreviation: { $type: "string", $gt: "" } },
+  }
+);
+
+export type MargCompanyBankAccountType = "CURRENT" | "SAVINGS" | "CASH_CREDIT" | "OVERDRAFT";
+
+export interface IMargCompanyBankAccount {
+  _id: Types.ObjectId;
+  tenantId: Types.ObjectId;
+  companyId: Types.ObjectId;
+  accountHolderName: string;
+  bankName: string;
+  accountNumberEncrypted: string;
+  accountNumberLast4: string;
+  ifscCode: string;
+  branchName: string;
+  accountType: MargCompanyBankAccountType;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+const MargCompanyBankAccountSchema = new Schema<IMargCompanyBankAccount>(
+  {
+    tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
+    companyId: { type: Schema.Types.ObjectId, ref: "MargCompany", required: true, index: true },
+    accountHolderName: { type: String, required: true, trim: true },
+    bankName: { type: String, required: true, trim: true },
+    accountNumberEncrypted: { type: String, required: true },
+    accountNumberLast4: { type: String, required: true, trim: true },
+    ifscCode: { type: String, required: true, trim: true, uppercase: true },
+    branchName: { type: String, default: "", trim: true },
+    accountType: {
+      type: String,
+      enum: ["CURRENT", "SAVINGS", "CASH_CREDIT", "OVERDRAFT"],
+      default: "CURRENT",
+    },
+    isDefault: { type: Boolean, default: false },
+    isActive: { type: Boolean, default: true },
+  },
+  { timestamps: true }
+);
+
+MargCompanyBankAccountSchema.index({ tenantId: 1, companyId: 1, isActive: 1 });
+MargCompanyBankAccountSchema.index(
+  { tenantId: 1, companyId: 1, isDefault: 1 },
+  { partialFilterExpression: { isDefault: true, isActive: true } }
 );
 
 export interface IMargItem {
@@ -453,8 +584,15 @@ const MargContraSchema = new Schema<IMargContra>(
   { timestamps: true }
 );
 
-export const getMargCompanyModel = (c: Connection): Model<IMargCompany> =>
-  (c.models.MargCompany as Model<IMargCompany>) || c.model<IMargCompany>("MargCompany", MargCompanySchema);
+export const getMargCompanyModel = (c: Connection): Model<IMargCompany> => {
+  if (c.models.MargCompany && !c.models.MargCompany.schema.path("abbreviation")) {
+    c.deleteModel("MargCompany");
+  }
+  return (c.models.MargCompany as Model<IMargCompany>) || c.model<IMargCompany>("MargCompany", MargCompanySchema);
+};
+export const getMargCompanyBankAccountModel = (c: Connection): Model<IMargCompanyBankAccount> =>
+  (c.models.MargCompanyBankAccount as Model<IMargCompanyBankAccount>) ||
+  c.model<IMargCompanyBankAccount>("MargCompanyBankAccount", MargCompanyBankAccountSchema);
 export const getMargItemModel = (c: Connection): Model<IMargItem> =>
   (c.models.MargItem as Model<IMargItem>) || c.model<IMargItem>("MargItem", MargItemSchema);
 export const getMargLedgerModel = (c: Connection): Model<IMargLedger> =>

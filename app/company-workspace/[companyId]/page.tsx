@@ -5,27 +5,81 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   Building2,
+  Globe,
   Landmark,
   Package,
+  Pencil,
   Receipt,
   ReceiptText,
   ShoppingBag,
+  Star,
   Users,
   Wallet,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  BANK_ACCOUNT_TYPE_LABELS,
+  GST_CATEGORY_LABELS,
+  formatStructuredAddress,
+  maskAccountNumber,
+} from "@/lib/company/profile";
+
+type BankAccountSummary = {
+  _id: string;
+  accountHolderName: string;
+  bankName: string;
+  accountNumberLast4: string;
+  accountNumberMasked?: string;
+  ifscCode: string;
+  branchName?: string;
+  accountType: string;
+  isDefault: boolean;
+};
 
 type DashboardData = {
   company: {
     _id: string;
     companyCode: string;
+    abbreviation?: string;
     name: string;
+    companyLogo?: string;
+    description?: string;
+    country?: string;
+    defaultCurrency?: string;
+    currency?: string;
     gstin: string;
+    pan?: string;
+    defaultGstRate?: number;
+    gstCategory?: string;
+    dateOfEstablishment?: string | null;
+    dateOfIncorporation?: string | null;
+    registrationDetails?: string;
     financialYear: string;
     state: string;
     address: string;
+    structuredAddress?: {
+      line1?: string;
+      line2?: string;
+      city?: string;
+      district?: string;
+      state?: string;
+      stateCode?: string;
+      postalCode?: string;
+      country?: string;
+    };
     phone: string;
     email: string;
+    fax?: string;
+    website?: string;
   };
+  parentCompany?: {
+    _id: string;
+    name: string;
+    abbreviation?: string;
+    companyCode?: string;
+  } | null;
+  bankAccounts?: BankAccountSummary[];
   stats: {
     totalSales: number;
     totalReceivable: number;
@@ -103,32 +157,86 @@ export default function CompanyWorkspaceDashboardPage() {
     );
   }
 
-  const { company, stats, recentBills, recentVouchers, recentExpenses = [] } = data;
+  const { company, parentCompany, bankAccounts = [], stats, recentBills, recentVouchers, recentExpenses = [] } = data;
   const base = `/company-workspace/${companyId}`;
+  const fullAddress = formatStructuredAddress(company.structuredAddress) || company.address;
 
   return (
     <div className="space-y-5">
       {/* Company Profile Header */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <div className="h-12 w-12 rounded-xl bg-[#1e2330] text-white flex items-center justify-center shrink-0">
-            <Building2 className="h-6 w-6 text-emerald-400" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
+        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+          {company.companyLogo ? (
+            <div className="h-14 w-14 rounded-xl border border-slate-200 bg-white overflow-hidden flex items-center justify-center shrink-0">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={company.companyLogo} alt={company.name} className="h-full w-full object-contain p-1" />
+            </div>
+          ) : (
+            <div className="h-14 w-14 rounded-xl bg-[#1e2330] text-white flex items-center justify-center shrink-0">
+              <Building2 className="h-6 w-6 text-emerald-400" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold text-slate-900">{company.name}</h1>
-              <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">{company.companyCode}</span>
+              <span className="text-xs font-mono px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                {company.abbreviation || company.companyCode}
+              </span>
+              {(company.defaultCurrency || company.currency) && (
+                <Badge variant="outline" className="text-[10px] font-mono">
+                  {company.defaultCurrency || company.currency}
+                </Badge>
+              )}
+              {parentCompany && (
+                <span className="text-[11px] text-slate-500">
+                  Parent:{" "}
+                  <Link
+                    href={`/company-workspace/${parentCompany._id}`}
+                    className="font-medium text-slate-700 hover:underline"
+                  >
+                    {parentCompany.name}
+                  </Link>
+                </span>
+              )}
             </div>
             <div className="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-1">
               <span>FY: <strong>{company.financialYear}</strong></span>
               {company.gstin && <span>GSTIN: <strong className="font-mono">{company.gstin}</strong></span>}
-              {company.state && <span>State: <strong>{company.state}</strong></span>}
+              {company.pan && <span>PAN: <strong className="font-mono">{company.pan}</strong></span>}
+              {company.gstCategory && (
+                <span>Category: <strong>{GST_CATEGORY_LABELS[company.gstCategory] || company.gstCategory}</strong></span>
+              )}
+              {company.defaultGstRate !== undefined && (
+                <span>Default GST: <strong>{company.defaultGstRate}%</strong></span>
+              )}
+              {company.country && <span>Country: <strong>{company.country}</strong></span>}
+            </div>
+            <div className="text-xs text-slate-500 mt-1 flex flex-wrap gap-x-4 gap-y-1">
               {company.phone && <span>Phone: {company.phone}</span>}
               {company.email && <span>Email: {company.email}</span>}
+              {company.fax && <span>Fax: {company.fax}</span>}
+              {company.website && (
+                <a
+                  href={company.website.startsWith("http") ? company.website : `https://${company.website}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 text-blue-600 hover:underline"
+                >
+                  <Globe className="h-3 w-3" /> {company.website}
+                </a>
+              )}
             </div>
-            {company.address && <div className="text-xs text-slate-500 mt-0.5">{company.address}</div>}
+            {fullAddress && <div className="text-xs text-slate-500 mt-1">{fullAddress}</div>}
+            {company.description && (
+              <p className="text-xs text-slate-600 mt-2 max-w-3xl whitespace-pre-line">{company.description}</p>
+            )}
           </div>
         </div>
+        <Link href={`/dashboard/deals/company/${companyId}/edit`}>
+          <Button variant="outline" size="sm" className="h-8 text-xs">
+            <Pencil className="h-3.5 w-3.5 mr-1.5" /> Edit Profile
+          </Button>
+        </Link>
       </div>
 
       {/* KPI Cards */}
@@ -183,6 +291,71 @@ export default function CompanyWorkspaceDashboardPage() {
           </div>
         </Link>
       </div>
+
+      {/* Bank Accounts & Registration Summary */}
+      {(bankAccounts.length > 0 || company.registrationDetails || company.dateOfEstablishment || company.dateOfIncorporation) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <Landmark className="h-4 w-4 text-slate-500" /> Company Bank Accounts
+              </div>
+              <Link href={`/dashboard/deals/company/${companyId}/edit`} className="text-[11px] text-blue-600 hover:underline">
+                Manage
+              </Link>
+            </div>
+            {bankAccounts.length === 0 ? (
+              <div className="py-4 text-center text-slate-400">No bank accounts added yet.</div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {bankAccounts.map((acc) => (
+                  <div key={acc._id} className="py-2 flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-medium text-slate-900 flex items-center gap-1.5">
+                        <span>{acc.bankName}</span>
+                        {acc.isDefault && (
+                          <Badge className="bg-emerald-600 hover:bg-emerald-600 text-[9px] px-1.5 py-0">
+                            <Star className="h-2.5 w-2.5 mr-0.5 fill-current" /> Default
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {acc.accountHolderName} · {BANK_ACCOUNT_TYPE_LABELS[acc.accountType] || acc.accountType}
+                        {acc.branchName ? ` · ${acc.branchName}` : ""}
+                      </div>
+                    </div>
+                    <div className="text-right font-mono text-[11px] text-slate-700 shrink-0">
+                      <div>{acc.accountNumberMasked || maskAccountNumber(acc.accountNumberLast4)}</div>
+                      <div className="text-slate-400">{acc.ifscCode}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+            <div className="text-sm font-semibold text-slate-900">Registration Details</div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <div>
+                <div className="text-slate-400 text-[11px]">Date of Establishment</div>
+                <div className="font-medium text-slate-800 mt-0.5">
+                  {company.dateOfEstablishment ? new Date(company.dateOfEstablishment).toLocaleDateString() : "—"}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400 text-[11px]">Date of Incorporation</div>
+                <div className="font-medium text-slate-800 mt-0.5">
+                  {company.dateOfIncorporation ? new Date(company.dateOfIncorporation).toLocaleDateString() : "—"}
+                </div>
+              </div>
+            </div>
+            {company.registrationDetails && (
+              <div className="pt-1 text-slate-600 whitespace-pre-line">{company.registrationDetails}</div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Recent Activity */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">

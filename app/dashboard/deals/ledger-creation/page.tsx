@@ -86,19 +86,21 @@ export default function MargLedgerCreationPage() {
             <tr>
               <th className="py-2.5 px-3">Party Name</th>
               <th className="py-2.5 px-3">Group</th>
-              <th className="py-2.5 px-3">Mobile / City</th>
+              <th className="py-2.5 px-3">Contact</th>
+              <th className="py-2.5 px-3">City</th>
               <th className="py-2.5 px-3">GSTIN</th>
               <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {rows.length === 0 ? (
-              <tr><td colSpan={5} className="py-8 text-center text-slate-400">No ledgers yet. Click Add Ledger to create one.</td></tr>
+              <tr><td colSpan={6} className="py-8 text-center text-slate-400">No ledgers yet. Click Add Ledger to create one.</td></tr>
             ) : rows.map((r) => (
               <tr key={r._id} className="hover:bg-slate-50">
                 <td className="py-2.5 px-3 font-medium text-slate-900 flex items-center gap-1.5"><Users className="h-3.5 w-3.5 text-slate-400" /> {r.name}</td>
                 <td className="py-2.5 px-3"><span className="px-2 py-0.5 rounded bg-slate-100 text-[10px]">{r.group === "SUNDRY_DEBTOR" ? "Customer (Debtor)" : "Supplier (Creditor)"}</span></td>
-                <td className="py-2.5 px-3 text-slate-500">{r.mobile || "—"} {r.city ? `· ${r.city}` : ""}</td>
+                <td className="py-2.5 px-3 text-slate-500 font-mono">{r.mobile || "—"}</td>
+                <td className="py-2.5 px-3 text-slate-500">{r.city || "—"}</td>
                 <td className="py-2.5 px-3 font-mono">{r.gstin || "—"}</td>
                 <td className="py-2.5 px-3 text-right">
                   <div className="inline-flex gap-1.5">
