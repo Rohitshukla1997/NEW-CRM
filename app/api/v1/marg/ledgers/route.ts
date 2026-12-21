@@ -14,14 +14,19 @@ export async function GET(req: NextRequest) {
   const Return = getMargReturnModel(conn);
 
   const ledgerId = req.nextUrl.searchParams.get("ledgerId");
-  const ledgers = await Ledger.find({ tenantId: guard.user.tenantId }).sort({ createdAt: -1 }).lean();
+  const companyId = req.nextUrl.searchParams.get("companyId");
+  const query: Record<string, unknown> = { tenantId: guard.user.tenantId };
+  if (companyId) query.companyId = companyId;
+  const ledgers = await Ledger.find(query).sort({ createdAt: -1 }).lean();
 
   if (ledgerId) {
     const ledger = ledgers.find((l) => String(l._id) === ledgerId) || null;
+    const billQ: Record<string, unknown> = { tenantId: guard.user.tenantId, ledgerId };
+    if (companyId) billQ.companyId = companyId;
     const [bills, vouchers, returns] = await Promise.all([
-      Bill.find({ tenantId: guard.user.tenantId, ledgerId }).sort({ billDate: 1 }).lean(),
-      Voucher.find({ tenantId: guard.user.tenantId, ledgerId }).sort({ voucherDate: 1 }).lean(),
-      Return.find({ tenantId: guard.user.tenantId, ledgerId }).sort({ returnDate: 1 }).lean(),
+      Bill.find(billQ).sort({ billDate: 1 }).lean(),
+      Voucher.find(billQ).sort({ voucherDate: 1 }).lean(),
+      Return.find(billQ).sort({ returnDate: 1 }).lean(),
     ]);
 
     const entries: {
@@ -147,6 +152,19 @@ export async function DELETE(req: NextRequest) {
 
   const id = req.nextUrl.searchParams.get("id");
   const conn = await getCoreConnection();
+  const [billRef, voucherRef, returnRef] = await Promise.all([
+    getMargBillModel(conn).exists({ tenantId: guard.user.tenantId, ledgerId: id, status: { $ne: "CANCELLED" } }),
+    getMargVoucherModel(conn).exists({ tenantId: guard.user.tenantId, ledgerId: id, status: { $ne: "CANCELLED" } }),
+    getMargReturnModel(conn).exists({ tenantId: guard.user.tenantId, ledgerId: id, status: { $ne: "CANCELLED" } }),
+  ]);
+
+  if (billRef || voucherRef || returnRef) {
+    return NextResponse.json(
+      { error: "Cannot delete ledger: referenced by existing bills, vouchers, or returns." },
+      { status: 400 }
+    );
+  }
+
   await getMargLedgerModel(conn).deleteOne({ _id: id, tenantId: guard.user.tenantId });
   return NextResponse.json({ ok: true });
 }

@@ -8,7 +8,10 @@ export async function GET(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const conn = await getCoreConnection();
-  const data = await getMargCashBankModel(conn).find({ tenantId: guard.user.tenantId }).sort({ createdAt: -1 }).lean();
+  const companyId = req.nextUrl.searchParams.get("companyId");
+  const query: Record<string, unknown> = { tenantId: guard.user.tenantId };
+  if (companyId) query.companyId = companyId;
+  const data = await getMargCashBankModel(conn).find(query).sort({ createdAt: -1 }).lean();
   return NextResponse.json({ data });
 }
 

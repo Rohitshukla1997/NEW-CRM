@@ -1,15 +1,16 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Ban, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ActiveCompanyBar, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 type CashBank = { _id: string; name: string; currentBalance: number };
-type Contra = { _id: string; contraNo: string; contraDate: string; fromAccountName: string; toAccountName: string; amount: number; referenceNo: string; narration: string };
+type Contra = { _id: string; contraNo: string; contraDate: string; status?: string; fromAccountName: string; toAccountName: string; amount: number; referenceNo: string; narration: string };
 
 export default function MargContraPage() {
   const [rows, setRows] = useState<Contra[]>([]);
@@ -17,13 +18,22 @@ export default function MargContraPage() {
   const [open, setOpen] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState({ fromAccountId: "", toAccountId: "", amount: 0, referenceNo: "", narration: "" });
+  const { companies, activeCompanyId, setActiveCompanyId } = useActiveMargCompany();
 
   const load = useCallback(async () => {
-    const [cRes, aRes] = await Promise.all([fetch("/api/v1/marg/contra"), fetch("/api/v1/marg/cash-bank")]);
+    if (!activeCompanyId) {
+      setRows([]);
+      setAccounts([]);
+      return;
+    }
+    const [cRes, aRes] = await Promise.all([
+      fetch(`/api/v1/marg/contra?companyId=${activeCompanyId}`),
+      fetch(`/api/v1/marg/cash-bank?companyId=${activeCompanyId}`),
+    ]);
     const [cJ, aJ] = await Promise.all([cRes.json(), aRes.json()]);
     if (cRes.ok) setRows(cJ.data || []);
     if (aRes.ok) setAccounts(aJ.data || []);
-  }, []);
+  }, [activeCompanyId]);
 
   useEffect(() => {
     load();
@@ -56,6 +66,7 @@ export default function MargContraPage() {
       return;
     }
 
+    if (!activeCompanyId) return toast.error("Please select or create a Company first");
     const fromAcc = accounts.find((a) => a._id === form.fromAccountId);
     const toAcc = accounts.find((a) => a._id === form.toAccountId);
     if (!fromAcc || !toAcc) return toast.error("Select both From and To accounts");
@@ -64,6 +75,7 @@ export default function MargContraPage() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        companyId: activeCompanyId,
         fromAccountId: fromAcc._id,
         fromAccountName: fromAcc.name,
         toAccountId: toAcc._id,
@@ -80,14 +92,21 @@ export default function MargContraPage() {
     load();
   };
 
-  const remove = async (id: string) => {
-    await fetch(`/api/v1/marg/contra?id=${id}`, { method: "DELETE" });
-    toast.success("Contra deleted & balances reversed");
+  const cancelContra = async (id: string) => {
+    const res = await fetch("/api/v1/marg/contra", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, action: "CANCEL" }),
+    });
+    const json = await res.json();
+    if (!res.ok) return toast.error(json.error || "Failed to cancel contra");
+    toast.success("Contra cancelled & balances/journal reversed");
     load();
   };
 
   return (
     <div className="space-y-4">
+      <ActiveCompanyBar companies={companies} activeCompanyId={activeCompanyId} onChange={setActiveCompanyId} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">12. Contra Entry (Cash ↔ Bank)</h1>
@@ -108,13 +127,16 @@ export default function MargContraPage() {
               <th className="py-2.5 px-3">To (Dr)</th>
               <th className="py-2.5 px-3">Amount</th>
               <th className="py-2.5 px-3">Narration</th>
+              <th className="py-2.5 px-3">Status</th>
               <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y">
             {rows.length === 0 ? (
-              <tr><td colSpan={7} className="py-8 text-center text-slate-400">No contra entries yet. Click Add Contra Entry.</td></tr>
-            ) : rows.map((r) => (
+              <tr><td colSpan={8} className="py-8 text-center text-slate-400">No contra entries yet. Click Add Contra Entry.</td></tr>
+            ) : rows.map((r) => {
+              const st = r.status || "POSTED";
+              return (
               <tr key={r._id} className="hover:bg-slate-50">
                 <td className="py-2.5 px-3 font-mono">{r.contraNo}</td>
                 <td className="py-2.5 px-3">{new Date(r.contraDate).toLocaleDateString()}</td>
@@ -122,14 +144,18 @@ export default function MargContraPage() {
                 <td className="py-2.5 px-3 text-emerald-700 font-medium">{r.toAccountName}</td>
                 <td className="py-2.5 px-3 font-bold">₹{r.amount.toLocaleString()}</td>
                 <td className="py-2.5 px-3 text-slate-500">{r.narration || r.referenceNo || "—"}</td>
+                <td className="py-2.5 px-3"><span className={`px-2 py-0.5 rounded text-[10px] ${st === "CANCELLED" ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"}`}>{st}</span></td>
                 <td className="py-2.5 px-3 text-right">
                   <div className="inline-flex gap-1.5">
                     <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => openEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>
-                    <Button variant="outline" size="sm" className="h-7 px-2 text-red-600 hover:text-red-700" onClick={() => remove(r._id)}><Trash2 className="h-3.5 w-3.5" /></Button>
+                    {st !== "CANCELLED" && (
+                      <Button variant="outline" size="sm" className="h-7 px-2 text-red-600 hover:text-red-700" title="Cancel & Reverse" onClick={() => cancelContra(r._id)}><Ban className="h-3.5 w-3.5" /></Button>
+                    )}
                   </div>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

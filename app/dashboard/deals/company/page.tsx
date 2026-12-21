@@ -1,12 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { Building2, Pencil, Plus, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { Building2, Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { setStoredMargCompanyId, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 type Company = { _id: string; companyCode: string; name: string; gstin: string; financialYear: string; state: string; address: string; phone: string; email: string };
 const EMPTY = { companyCode: "", name: "", gstin: "", financialYear: "2026-2027", state: "", address: "", phone: "", email: "" };
@@ -16,6 +18,7 @@ export default function MargCompanyPage() {
   const [form, setForm] = useState(EMPTY);
   const [editId, setEditId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const { activeCompanyId, setActiveCompanyId, reloadCompanies } = useActiveMargCompany();
 
   const load = useCallback(async () => {
     const res = await fetch("/api/v1/marg/companies");
@@ -46,12 +49,17 @@ export default function MargCompanyPage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(editId ? { id: editId, ...form } : form),
     });
+    const json = await res.json();
     if (!res.ok) return toast.error("Failed to save company");
     toast.success(editId ? "Company updated" : "Company created");
+    if (!editId && json.data?._id) {
+      setStoredMargCompanyId(json.data._id);
+    }
     setOpen(false);
     setForm(EMPTY);
     setEditId(null);
     load();
+    reloadCompanies();
   };
 
   const remove = async (id: string) => {
@@ -95,7 +103,17 @@ export default function MargCompanyPage() {
                 <td className="py-2.5 px-3">{r.financialYear}</td>
                 <td className="py-2.5 px-3 text-slate-500">{r.state} {r.phone ? `· ${r.phone}` : ""}</td>
                 <td className="py-2.5 px-3 text-right">
-                  <div className="inline-flex gap-1.5">
+                  <div className="inline-flex items-center gap-1.5">
+                    <Link href={`/company-workspace/${r._id}`}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2.5 text-[11px] font-medium text-slate-800"
+                        onClick={() => setActiveCompanyId(r._id)}
+                      >
+                        <Eye className="h-3.5 w-3.5 mr-1" /> View
+                      </Button>
+                    </Link>
                     <Button variant="outline" size="sm" className="h-7 px-2" onClick={() => openEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>
                     <Button variant="outline" size="sm" className="h-7 px-2 text-red-600 hover:text-red-700" onClick={() => remove(r._id)}><Trash2 className="h-3.5 w-3.5" /></Button>
                   </div>

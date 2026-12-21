@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ActiveCompanyBar, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 type Ledger = { _id: string; name: string };
 type Item = { _id: string; code: string; name: string; saleRate: number; purchaseRate: number; gstPct: number };
@@ -37,18 +38,25 @@ export default function MargProformaPage() {
   const [docDate, setDocDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [notes, setNotes] = useState("");
   const [lines, setLines] = useState<{ itemId: string; itemName: string; code: string; qty: number; rate: number; discountPct: number; gstPct: number }[]>([]);
+  const { companies, activeCompanyId, setActiveCompanyId } = useActiveMargCompany();
 
   const load = useCallback(async () => {
+    if (!activeCompanyId) {
+      setRows([]);
+      setLedgers([]);
+      setItems([]);
+      return;
+    }
     const [pRes, lRes, iRes] = await Promise.all([
-      fetch("/api/v1/marg/proforma"),
-      fetch("/api/v1/marg/ledgers"),
-      fetch("/api/v1/marg/items"),
+      fetch(`/api/v1/marg/proforma?companyId=${activeCompanyId}`),
+      fetch(`/api/v1/marg/ledgers?companyId=${activeCompanyId}`),
+      fetch(`/api/v1/marg/items?companyId=${activeCompanyId}`),
     ]);
     const [pJ, lJ, iJ] = await Promise.all([pRes.json(), lRes.json(), iRes.json()]);
     if (pRes.ok) setRows(pJ.data || []);
     if (lRes.ok) setLedgers(lJ.data || []);
     if (iRes.ok) setItems(iJ.data || []);
-  }, []);
+  }, [activeCompanyId]);
 
   useEffect(() => {
     load();
@@ -121,11 +129,12 @@ export default function MargProformaPage() {
       return;
     }
 
+    if (!activeCompanyId) return toast.error("Please select or create a Company first");
     if (lines.length === 0) return toast.error("Add at least one item");
     const res = await fetch("/api/v1/marg/proforma", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ docType, docDate, ledgerId: party._id, ledgerName: party.name, items: lines, notes }),
+      body: JSON.stringify({ companyId: activeCompanyId, docType, docDate, ledgerId: party._id, ledgerName: party.name, items: lines, notes }),
     });
     if (!res.ok) return toast.error("Failed to create");
     toast.success(`${docType === "PROFORMA" ? "Proforma Invoice" : "Quotation"} saved (Temp)`);
@@ -155,6 +164,7 @@ export default function MargProformaPage() {
 
   return (
     <div className="space-y-4">
+      <ActiveCompanyBar companies={companies} activeCompanyId={activeCompanyId} onChange={setActiveCompanyId} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">13. Proforma Invoice / Quotation</h1>

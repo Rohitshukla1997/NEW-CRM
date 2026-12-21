@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { ActiveCompanyBar, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 type Ledger = { _id: string; name: string; group: "SUNDRY_DEBTOR" | "SUNDRY_CREDITOR"; mobile: string; email: string; gstin: string; address: string; city: string; creditLimit: number };
 const EMPTY = { name: "", group: "SUNDRY_DEBTOR" as "SUNDRY_DEBTOR" | "SUNDRY_CREDITOR", mobile: "", email: "", gstin: "", address: "", city: "", creditLimit: 0 };
@@ -16,12 +17,17 @@ export default function MargLedgerCreationPage() {
   const [form, setForm] = useState(EMPTY);
   const [editId, setEditId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  const { companies, activeCompanyId, setActiveCompanyId } = useActiveMargCompany();
 
   const load = useCallback(async () => {
-    const res = await fetch("/api/v1/marg/ledgers");
+    if (!activeCompanyId) {
+      setRows([]);
+      return;
+    }
+    const res = await fetch(`/api/v1/marg/ledgers?companyId=${activeCompanyId}`);
     const json = await res.json();
     if (res.ok) setRows(json.data || []);
-  }, []);
+  }, [activeCompanyId]);
 
   useEffect(() => {
     load();
@@ -41,10 +47,11 @@ export default function MargLedgerCreationPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!activeCompanyId) return toast.error("Please select or create a Company first");
     const res = await fetch("/api/v1/marg/ledgers", {
       method: editId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(editId ? { id: editId, ...form } : form),
+      body: JSON.stringify(editId ? { id: editId, ...form } : { ...form, companyId: activeCompanyId }),
     });
     if (!res.ok) return toast.error("Failed to save ledger");
     toast.success(editId ? "Ledger updated" : "Party ledger created");
@@ -62,6 +69,7 @@ export default function MargLedgerCreationPage() {
 
   return (
     <div className="space-y-4">
+      <ActiveCompanyBar companies={companies} activeCompanyId={activeCompanyId} onChange={setActiveCompanyId} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">8. Ledger Creation (Customers & Suppliers)</h1>

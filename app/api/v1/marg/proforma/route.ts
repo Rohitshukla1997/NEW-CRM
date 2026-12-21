@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { guardApiRoute } from "@/lib/auth/policy";
-import { getMargBillModel, getMargItemModel } from "@/models/MargErp";
 import { getMargProformaModel } from "@/models/MargProforma";
+import { MargBillService } from "@/lib/marg/bill.service";
+import { MargGSTService } from "@/lib/marg/gst.service";
+import { round2 } from "@/lib/marg/decimal";
 
 export async function GET(req: NextRequest) {
   try {
@@ -10,8 +12,11 @@ export async function GET(req: NextRequest) {
     if (!guard.ok) return guard.response;
 
     const conn = await getCoreConnection();
+    const companyId = req.nextUrl.searchParams.get("companyId");
+    const query: Record<string, unknown> = { tenantId: guard.user.tenantId };
+    if (companyId) query.companyId = companyId;
     const data = await getMargProformaModel(conn)
-      .find({ tenantId: guard.user.tenantId })
+      .find(query)
       .sort({ docDate: -1, createdAt: -1 })
       .limit(200)
       .lean();
@@ -69,6 +74,7 @@ export async function POST(req: NextRequest) {
 
     const created = await Proforma.create({
       tenantId: guard.user.tenantId,
+      companyId: body.companyId || null,
       docNo: body.docNo || `${prefix}-${1001 + count}`,
       docType,
       docDate: body.docDate ? new Date(body.docDate) : new Date(),
@@ -105,43 +111,37 @@ export async function PATCH(req: NextRequest) {
       if (existing.status === "CONVERTED") {
         return NextResponse.json({ error: `Already converted to ${existing.convertedBillNo}` }, { status: 400 });
       }
-      const targetType: "SALES" | "PURCHASE" = body.targetType === "PURCHASE" ? "PURCHASE" : "SALES";
-      const Bill = getMargBillModel(conn);
-      const Item = getMargItemModel(conn);
-
-      const count = await Bill.countDocuments({ tenantId: guard.user.tenantId, billType: targetType });
-      const prefix = targetType === "SALES" ? "SB" : "PB";
-      const billNo = `${prefix}-${1001 + count}`;
-
-      for (const l of existing.items) {
-        if (l.itemId) {
-          const delta = targetType === "SALES" ? -l.qty : l.qty;
-          await Item.updateOne({ _id: l.itemId, tenantId: guard.user.tenantId }, { $inc: { currentStock: delta } });
-        }
+      if (!existing.companyId) {
+        return NextResponse.json({ error: "Proforma must belong to a company to convert." }, { status: 400 });
       }
+      const targetType: "SALES" | "PURCHASE" = body.targetType === "PURCHASE" ? "PURCHASE" : "SALES";
 
-      const createdBill = await Bill.create({
+      const createdBill = await MargBillService.saveAndMaybePost(conn, {
         tenantId: guard.user.tenantId,
-        billNo,
+        companyId: String(existing.companyId),
         billType: targetType,
         billDate: new Date(),
-        ledgerId: existing.ledgerId,
+        ledgerId: String(existing.ledgerId),
         ledgerName: existing.ledgerName,
-        items: existing.items,
-        subtotal: existing.subtotal,
-        discountAmount: existing.discountAmount,
-        taxAmount: existing.taxAmount,
-        grandTotal: existing.grandTotal,
-        paidAmount: 0,
-        balanceDue: existing.grandTotal,
-        paymentStatus: "UNPAID",
         notes: `Converted from ${existing.docNo}${existing.notes ? ` · ${existing.notes}` : ""}`,
+        items: existing.items.map((l) => ({
+          itemId: l.itemId ? String(l.itemId) : null,
+          itemName: l.itemName,
+          code: l.code,
+          qty: l.qty,
+          rate: l.rate,
+          discountPct: l.discountPct,
+          gstPct: l.gstPct,
+        })),
+        userId: guard.user.id,
+        mode: "POST",
+        idempotencyKey: `PROFORMA_CONVERT_${String(existing._id)}`,
       });
 
       existing.status = "CONVERTED";
       existing.convertedToType = targetType;
       existing.convertedBillId = createdBill._id;
-      existing.convertedBillNo = billNo;
+      existing.convertedBillNo = createdBill.billNo;
       await existing.save();
 
       return NextResponse.json({ data: existing, convertedBill: createdBill });
@@ -149,6 +149,10 @@ export async function PATCH(req: NextRequest) {
 
     if (body.docType) existing.docType = body.docType;
     if (body.docDate) existing.docDate = new Date(body.docDate);
+    if (body.expiryDate !== undefined) existing.expiryDate = body.expiryDate ? new Date(body.expiryDate) : null;
+    if (body.status && ["DRAFT", "SENT", "ACCEPTED", "REJECTED", "EXPIRED"].includes(body.status)) {
+      existing.status = body.status;
+    }
     if (body.ledgerId) existing.ledgerId = body.ledgerId;
     if (body.ledgerName) existing.ledgerName = body.ledgerName;
     if (body.notes !== undefined) existing.notes = body.notes;

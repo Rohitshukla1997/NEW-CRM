@@ -13,6 +13,9 @@ export interface IMargCompany {
   email: string;
   currency: string;
   isDefault: boolean;
+  negativeStockPolicy?: "BLOCK" | "WARN" | "ALLOW";
+  valuationMethod?: "FIFO" | "WEIGHTED_AVG";
+  gstRegistrations?: { gstin: string; state: string; stateCode: string; legalName?: string; isDefault?: boolean }[];
 }
 const MargCompanySchema = new Schema<IMargCompany>(
   {
@@ -27,6 +30,17 @@ const MargCompanySchema = new Schema<IMargCompany>(
     email: { type: String, default: "" },
     currency: { type: String, default: "INR" },
     isDefault: { type: Boolean, default: false },
+    negativeStockPolicy: { type: String, enum: ["BLOCK", "WARN", "ALLOW"], default: "BLOCK" },
+    valuationMethod: { type: String, enum: ["FIFO", "WEIGHTED_AVG"], default: "FIFO" },
+    gstRegistrations: [
+      {
+        gstin: { type: String, required: true, trim: true },
+        state: { type: String, default: "" },
+        stateCode: { type: String, default: "" },
+        legalName: { type: String, default: "" },
+        isDefault: { type: Boolean, default: false },
+      },
+    ],
   },
   { timestamps: true }
 );
@@ -46,6 +60,12 @@ export interface IMargItem {
   gstPct: number;
   openingStock: number;
   currentStock: number;
+  barcode?: string;
+  warehouse?: string;
+  minStock?: number;
+  maxStock?: number;
+  reservedStock?: number;
+  isActive?: boolean;
 }
 const MargItemSchema = new Schema<IMargItem>(
   {
@@ -62,6 +82,12 @@ const MargItemSchema = new Schema<IMargItem>(
     gstPct: { type: Number, default: 18 },
     openingStock: { type: Number, default: 0 },
     currentStock: { type: Number, default: 0 },
+    barcode: { type: String, default: "", trim: true },
+    warehouse: { type: String, default: "MAIN", trim: true },
+    minStock: { type: Number, default: 0 },
+    maxStock: { type: Number, default: 0 },
+    reservedStock: { type: Number, default: 0 },
+    isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
 );
@@ -110,6 +136,10 @@ export interface IMargCashBank {
   ifsc: string;
   openingBalance: number;
   currentBalance: number;
+  accountType?: "CASH" | "SAVINGS" | "CURRENT" | "CC_OD";
+  isActive?: boolean;
+  lastReconciledDate?: Date | null;
+  reconciledBalance?: number;
 }
 const MargCashBankSchema = new Schema<IMargCashBank>(
   {
@@ -122,6 +152,10 @@ const MargCashBankSchema = new Schema<IMargCashBank>(
     ifsc: { type: String, default: "" },
     openingBalance: { type: Number, default: 0 },
     currentBalance: { type: Number, default: 0 },
+    accountType: { type: String, enum: ["CASH", "SAVINGS", "CURRENT", "CC_OD"], default: "CASH" },
+    isActive: { type: Boolean, default: true },
+    lastReconciledDate: { type: Date, default: null },
+    reconciledBalance: { type: Number, default: 0 },
   },
   { timestamps: true }
 );
@@ -130,10 +164,22 @@ export interface IMargBillLine {
   itemId?: Types.ObjectId | null;
   itemName: string;
   code: string;
+  hsnCode?: string;
+  batchNo?: string;
   qty: number;
+  freeQty?: number;
   rate: number;
   discountPct: number;
+  taxableAmount?: number;
   gstPct: number;
+  cgstPct?: number;
+  sgstPct?: number;
+  igstPct?: number;
+  cessPct?: number;
+  cgstAmount?: number;
+  sgstAmount?: number;
+  igstAmount?: number;
+  cessAmount?: number;
   amount: number;
 }
 
@@ -141,50 +187,114 @@ export interface IMargBill {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   companyId?: Types.ObjectId | null;
+  financialYearId?: Types.ObjectId | null;
+  series?: string;
   billNo: string;
   billType: "SALES" | "PURCHASE";
   billDate: Date;
+  status?: "DRAFT" | "APPROVED" | "POSTED" | "CANCELLED";
   ledgerId: Types.ObjectId;
   ledgerName: string;
+  partyGstin?: string;
+  placeOfSupply?: string;
+  billingAddress?: string;
+  shippingAddress?: string;
+  warehouse?: string;
+  paymentTerms?: string;
+  supplyType?: "REGULAR" | "SEZ" | "EXPORT" | "EXEMPT" | "NIL_RATED";
+  isRcm?: boolean;
+  supplierInvoiceNo?: string;
   items: IMargBillLine[];
   subtotal: number;
+  taxableAmount?: number;
   taxAmount: number;
+  cgstTotal?: number;
+  sgstTotal?: number;
+  igstTotal?: number;
+  cessTotal?: number;
+  freight?: number;
+  otherCharges?: number;
+  roundOff?: number;
   discountAmount: number;
   grandTotal: number;
   paidAmount: number;
   balanceDue: number;
   paymentStatus: "UNPAID" | "PARTIAL" | "PAID";
   notes: string;
+  journalId?: Types.ObjectId | null;
+  idempotencyKey?: string;
+  createdById?: string;
+  approvedById?: string;
+  postedAt?: Date | null;
+  cancelledAt?: Date | null;
 }
 const MargBillSchema = new Schema<IMargBill>(
   {
     tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
     companyId: { type: Schema.Types.ObjectId, ref: "MargCompany", default: null },
+    financialYearId: { type: Schema.Types.ObjectId, ref: "MargFinancialYear", default: null },
+    series: { type: String, default: "MAIN" },
     billNo: { type: String, required: true },
     billType: { type: String, enum: ["SALES", "PURCHASE"], required: true, index: true },
     billDate: { type: Date, default: Date.now },
+    status: { type: String, enum: ["DRAFT", "APPROVED", "POSTED", "CANCELLED"], default: "POSTED", index: true },
     ledgerId: { type: Schema.Types.ObjectId, ref: "MargLedger", required: true, index: true },
     ledgerName: { type: String, required: true },
+    partyGstin: { type: String, default: "" },
+    placeOfSupply: { type: String, default: "" },
+    billingAddress: { type: String, default: "" },
+    shippingAddress: { type: String, default: "" },
+    warehouse: { type: String, default: "MAIN" },
+    paymentTerms: { type: String, default: "" },
+    supplyType: { type: String, enum: ["REGULAR", "SEZ", "EXPORT", "EXEMPT", "NIL_RATED"], default: "REGULAR" },
+    isRcm: { type: Boolean, default: false },
+    supplierInvoiceNo: { type: String, default: "" },
     items: [
       {
         itemId: { type: Schema.Types.ObjectId, ref: "MargItem", default: null },
         itemName: { type: String, required: true },
         code: { type: String, default: "" },
+        hsnCode: { type: String, default: "" },
+        batchNo: { type: String, default: "" },
         qty: { type: Number, required: true },
+        freeQty: { type: Number, default: 0 },
         rate: { type: Number, required: true },
         discountPct: { type: Number, default: 0 },
+        taxableAmount: { type: Number, default: 0 },
         gstPct: { type: Number, default: 0 },
+        cgstPct: { type: Number, default: 0 },
+        sgstPct: { type: Number, default: 0 },
+        igstPct: { type: Number, default: 0 },
+        cessPct: { type: Number, default: 0 },
+        cgstAmount: { type: Number, default: 0 },
+        sgstAmount: { type: Number, default: 0 },
+        igstAmount: { type: Number, default: 0 },
+        cessAmount: { type: Number, default: 0 },
         amount: { type: Number, required: true },
       },
     ],
     subtotal: { type: Number, default: 0 },
+    taxableAmount: { type: Number, default: 0 },
     taxAmount: { type: Number, default: 0 },
+    cgstTotal: { type: Number, default: 0 },
+    sgstTotal: { type: Number, default: 0 },
+    igstTotal: { type: Number, default: 0 },
+    cessTotal: { type: Number, default: 0 },
+    freight: { type: Number, default: 0 },
+    otherCharges: { type: Number, default: 0 },
+    roundOff: { type: Number, default: 0 },
     discountAmount: { type: Number, default: 0 },
     grandTotal: { type: Number, default: 0 },
     paidAmount: { type: Number, default: 0 },
     balanceDue: { type: Number, default: 0 },
     paymentStatus: { type: String, enum: ["UNPAID", "PARTIAL", "PAID"], default: "UNPAID" },
     notes: { type: String, default: "" },
+    journalId: { type: Schema.Types.ObjectId, ref: "MargJournal", default: null },
+    idempotencyKey: { type: String, default: undefined },
+    createdById: { type: String, default: "" },
+    approvedById: { type: String, default: "" },
+    postedAt: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -193,9 +303,11 @@ export interface IMargVoucher {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   companyId?: Types.ObjectId | null;
+  financialYearId?: Types.ObjectId | null;
   voucherNo: string;
   voucherType: "RECEIPT" | "PAYMENT";
   voucherDate: Date;
+  status?: "DRAFT" | "POSTED" | "CANCELLED";
   ledgerId: Types.ObjectId;
   ledgerName: string;
   billId?: Types.ObjectId | null;
@@ -203,17 +315,26 @@ export interface IMargVoucher {
   cashBankId: Types.ObjectId;
   cashBankName: string;
   amount: number;
-  mode: "CASH" | "BANK" | "UPI" | "CHEQUE";
+  unallocatedAmount?: number;
+  mode: "CASH" | "BANK" | "UPI" | "CHEQUE" | "NEFT" | "RTGS";
   referenceNo: string;
   narration: string;
+  journalId?: Types.ObjectId | null;
+  idempotencyKey?: string;
+  createdById?: string;
+  approvedById?: string;
+  postedAt?: Date | null;
+  cancelledAt?: Date | null;
 }
 const MargVoucherSchema = new Schema<IMargVoucher>(
   {
     tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
     companyId: { type: Schema.Types.ObjectId, ref: "MargCompany", default: null },
+    financialYearId: { type: Schema.Types.ObjectId, ref: "MargFinancialYear", default: null },
     voucherNo: { type: String, required: true },
     voucherType: { type: String, enum: ["RECEIPT", "PAYMENT"], required: true, index: true },
     voucherDate: { type: Date, default: Date.now },
+    status: { type: String, enum: ["DRAFT", "POSTED", "CANCELLED"], default: "POSTED", index: true },
     ledgerId: { type: Schema.Types.ObjectId, ref: "MargLedger", required: true, index: true },
     ledgerName: { type: String, required: true },
     billId: { type: Schema.Types.ObjectId, ref: "MargBill", default: null, index: true },
@@ -221,9 +342,16 @@ const MargVoucherSchema = new Schema<IMargVoucher>(
     cashBankId: { type: Schema.Types.ObjectId, ref: "MargCashBank", required: true },
     cashBankName: { type: String, required: true },
     amount: { type: Number, required: true, min: 0 },
-    mode: { type: String, enum: ["CASH", "BANK", "UPI", "CHEQUE"], default: "CASH" },
+    unallocatedAmount: { type: Number, default: 0, min: 0 },
+    mode: { type: String, enum: ["CASH", "BANK", "UPI", "CHEQUE", "NEFT", "RTGS"], default: "CASH" },
     referenceNo: { type: String, default: "" },
     narration: { type: String, default: "" },
+    journalId: { type: Schema.Types.ObjectId, ref: "MargJournal", default: null },
+    idempotencyKey: { type: String, default: undefined },
+    createdById: { type: String, default: "" },
+    approvedById: { type: String, default: "" },
+    postedAt: { type: Date, default: null },
+    cancelledAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
@@ -232,24 +360,34 @@ export interface IMargReturn {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   companyId?: Types.ObjectId | null;
+  financialYearId?: Types.ObjectId | null;
   returnNo: string;
   returnType: "SALES_RETURN" | "PURCHASE_RETURN";
   returnDate: Date;
+  status?: "POSTED" | "CANCELLED";
   ledgerId: Types.ObjectId;
   ledgerName: string;
   billId?: Types.ObjectId | null;
   billNo: string;
   items: { itemId?: Types.ObjectId | null; itemName: string; qty: number; rate: number; gstPct: number; amount: number }[];
+  taxableAmount?: number;
+  cgstTotal?: number;
+  sgstTotal?: number;
+  igstTotal?: number;
   totalAmount: number;
   reason: string;
+  journalId?: Types.ObjectId | null;
+  createdById?: string;
 }
 const MargReturnSchema = new Schema<IMargReturn>(
   {
     tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
     companyId: { type: Schema.Types.ObjectId, ref: "MargCompany", default: null },
+    financialYearId: { type: Schema.Types.ObjectId, ref: "MargFinancialYear", default: null },
     returnNo: { type: String, required: true },
     returnType: { type: String, enum: ["SALES_RETURN", "PURCHASE_RETURN"], required: true, index: true },
     returnDate: { type: Date, default: Date.now },
+    status: { type: String, enum: ["POSTED", "CANCELLED"], default: "POSTED", index: true },
     ledgerId: { type: Schema.Types.ObjectId, ref: "MargLedger", required: true },
     ledgerName: { type: String, required: true },
     billId: { type: Schema.Types.ObjectId, ref: "MargBill", default: null },
@@ -264,8 +402,14 @@ const MargReturnSchema = new Schema<IMargReturn>(
         amount: { type: Number, required: true },
       },
     ],
+    taxableAmount: { type: Number, default: 0 },
+    cgstTotal: { type: Number, default: 0 },
+    sgstTotal: { type: Number, default: 0 },
+    igstTotal: { type: Number, default: 0 },
     totalAmount: { type: Number, required: true },
     reason: { type: String, default: "" },
+    journalId: { type: Schema.Types.ObjectId, ref: "MargJournal", default: null },
+    createdById: { type: String, default: "" },
   },
   { timestamps: true }
 );
@@ -274,8 +418,10 @@ export interface IMargContra {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   companyId?: Types.ObjectId | null;
+  financialYearId?: Types.ObjectId | null;
   contraNo: string;
   contraDate: Date;
+  status?: "POSTED" | "CANCELLED";
   fromAccountId: Types.ObjectId;
   fromAccountName: string;
   toAccountId: Types.ObjectId;
@@ -283,13 +429,17 @@ export interface IMargContra {
   amount: number;
   referenceNo: string;
   narration: string;
+  journalId?: Types.ObjectId | null;
+  createdById?: string;
 }
 const MargContraSchema = new Schema<IMargContra>(
   {
     tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
     companyId: { type: Schema.Types.ObjectId, ref: "MargCompany", default: null },
+    financialYearId: { type: Schema.Types.ObjectId, ref: "MargFinancialYear", default: null },
     contraNo: { type: String, required: true },
     contraDate: { type: Date, default: Date.now },
+    status: { type: String, enum: ["POSTED", "CANCELLED"], default: "POSTED", index: true },
     fromAccountId: { type: Schema.Types.ObjectId, ref: "MargCashBank", required: true },
     fromAccountName: { type: String, required: true },
     toAccountId: { type: Schema.Types.ObjectId, ref: "MargCashBank", required: true },
@@ -297,6 +447,8 @@ const MargContraSchema = new Schema<IMargContra>(
     amount: { type: Number, required: true, min: 0 },
     referenceNo: { type: String, default: "" },
     narration: { type: String, default: "" },
+    journalId: { type: Schema.Types.ObjectId, ref: "MargJournal", default: null },
+    createdById: { type: String, default: "" },
   },
   { timestamps: true }
 );

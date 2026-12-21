@@ -1,0 +1,108 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { getCoreConnection } from "@/lib/db/mongoose";
+import { guardApiRoute } from "@/lib/auth/policy";
+import {
+  getMargBillModel,
+  getMargCashBankModel,
+  getMargCompanyModel,
+  getMargItemModel,
+  getMargLedgerModel,
+  getMargVoucherModel,
+} from "@/models/MargErp";
+import { getMargProformaModel } from "@/models/MargProforma";
+import { getMargGstRecordModel } from "@/models/MargGstRecord";
+import { round2 } from "@/lib/marg/decimal";
+
+export async function GET(
+  req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const guard = await guardApiRoute(req, { resourceType: "Ledger", action: "list" });
+    if (!guard.ok) return guard.response;
+
+    const { id } = await context.params;
+    const conn = await getCoreConnection();
+
+    const [company, bills, items, ledgers, cashBanks, vouchers, proformas, gstRecords] = await Promise.all([
+      getMargCompanyModel(conn).findOne({ _id: id, tenantId: guard.user.tenantId }).lean(),
+      getMargBillModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId: id, status: { $nin: ["DRAFT", "CANCELLED"] } })
+        .sort({ billDate: -1 })
+        .lean(),
+      getMargItemModel(conn).find({ tenantId: guard.user.tenantId, companyId: id }).lean(),
+      getMargLedgerModel(conn).find({ tenantId: guard.user.tenantId, companyId: id }).lean(),
+      getMargCashBankModel(conn).find({ tenantId: guard.user.tenantId, companyId: id }).lean(),
+      getMargVoucherModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId: id, status: { $ne: "CANCELLED" } })
+        .sort({ voucherDate: -1 })
+        .limit(10)
+        .lean(),
+      getMargProformaModel(conn).countDocuments({ tenantId: guard.user.tenantId, companyId: id }),
+      getMargGstRecordModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId: id, isReversed: false })
+        .lean(),
+    ]);
+
+    if (!company) {
+      return NextResponse.json({ error: "Company not found" }, { status: 404 });
+    }
+
+    const salesBills = bills.filter((b) => b.billType === "SALES");
+    const purchaseBills = bills.filter((b) => b.billType === "PURCHASE");
+
+    const totalSales = round2(salesBills.reduce((s, b) => s + (b.grandTotal || 0), 0));
+    const totalReceivable = round2(salesBills.reduce((s, b) => s + (b.balanceDue || 0), 0));
+    const totalPurchase = round2(purchaseBills.reduce((s, b) => s + (b.grandTotal || 0), 0));
+    const totalPayable = round2(purchaseBills.reduce((s, b) => s + (b.balanceDue || 0), 0));
+    const cashBalance = round2(cashBanks.filter((c) => c.kind === "CASH").reduce((s, c) => s + (c.currentBalance || 0), 0));
+    const bankBalance = round2(cashBanks.filter((c) => c.kind === "BANK").reduce((s, c) => s + (c.currentBalance || 0), 0));
+    const cashBankBalance = round2(cashBalance + bankBalance);
+    const stockValue = round2(items.reduce((s, i) => s + (i.currentStock || 0) * (i.purchaseRate || i.saleRate || 0), 0));
+
+    const outputGst = round2(
+      gstRecords
+        .filter((r) => r.direction === "OUTPUT")
+        .reduce((s, r) => s + (r.docType === "CREDIT_NOTE" ? -(r.totalTax || 0) : r.totalTax || 0), 0)
+    );
+    const gstInputCredit = round2(
+      gstRecords
+        .filter((r) => r.direction === "INPUT")
+        .reduce((s, r) => s + (r.docType === "DEBIT_NOTE" ? -(r.totalTax || 0) : r.totalTax || 0), 0)
+    );
+    const gstLiability = round2(Math.max(0, outputGst - gstInputCredit));
+    const netProfit = round2(
+      salesBills.reduce((s, b) => s + (b.taxableAmount || b.subtotal || 0), 0) -
+        purchaseBills.reduce((s, b) => s + (b.taxableAmount || b.subtotal || 0), 0)
+    );
+
+    return NextResponse.json({
+      company,
+      stats: {
+        totalSales,
+        totalReceivable,
+        totalPurchase,
+        totalPayable,
+        cashBalance,
+        bankBalance,
+        cashBankBalance,
+        itemCount: items.length,
+        stockValue,
+        ledgerCount: ledgers.length,
+        proformaCount: proformas,
+        salesCount: salesBills.length,
+        purchaseCount: purchaseBills.length,
+        gstLiability,
+        gstInputCredit,
+        netProfit,
+      },
+      recentBills: bills.slice(0, 8),
+      recentVouchers: vouchers.slice(0, 8),
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Failed to load company dashboard" },
+      { status: 500 }
+    );
+  }
+}

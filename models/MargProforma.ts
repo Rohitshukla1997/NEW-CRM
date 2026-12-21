@@ -14,6 +14,7 @@ export interface IMargProformaLine {
 export interface IMargProforma {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
+  companyId?: Types.ObjectId | null;
   docNo: string;
   docType: "PROFORMA" | "QUOTATION";
   docDate: Date;
@@ -25,7 +26,8 @@ export interface IMargProforma {
   taxAmount: number;
   grandTotal: number;
   notes: string;
-  status: "DRAFT" | "SENT" | "CONVERTED";
+  status: "DRAFT" | "SENT" | "ACCEPTED" | "REJECTED" | "EXPIRED" | "CONVERTED";
+  expiryDate?: Date | null;
   convertedToType: "" | "SALES" | "PURCHASE";
   convertedBillId?: Types.ObjectId | null;
   convertedBillNo: string;
@@ -34,6 +36,7 @@ export interface IMargProforma {
 const MargProformaSchema = new Schema<IMargProforma>(
   {
     tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
+    companyId: { type: Schema.Types.ObjectId, ref: "MargCompany", default: null, index: true },
     docNo: { type: String, required: true },
     docType: { type: String, enum: ["PROFORMA", "QUOTATION"], default: "PROFORMA", index: true },
     docDate: { type: Date, default: Date.now },
@@ -56,7 +59,8 @@ const MargProformaSchema = new Schema<IMargProforma>(
     taxAmount: { type: Number, default: 0 },
     grandTotal: { type: Number, default: 0 },
     notes: { type: String, default: "" },
-    status: { type: String, enum: ["DRAFT", "SENT", "CONVERTED"], default: "DRAFT" },
+    status: { type: String, enum: ["DRAFT", "SENT", "ACCEPTED", "REJECTED", "EXPIRED", "CONVERTED"], default: "DRAFT" },
+    expiryDate: { type: Date, default: null },
     convertedToType: { type: String, enum: ["", "SALES", "PURCHASE"], default: "" },
     convertedBillId: { type: Schema.Types.ObjectId, ref: "MargBill", default: null },
     convertedBillNo: { type: String, default: "" },

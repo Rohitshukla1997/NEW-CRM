@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from "react";
 import { BookOpen } from "lucide-react";
+import { ActiveCompanyBar, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 type Ledger = { _id: string; name: string; group: string; mobile: string; gstin: string; openingBalance: number; openingType: string };
 type StatementEntry = { date: string; refNo: string; particulars: string; type: string; debit: number; credit: number; billTotal?: number; paidAmount?: number; balanceDue?: number };
@@ -17,31 +18,41 @@ export default function MargLedgerListingPage() {
   const [ledgers, setLedgers] = useState<Ledger[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [statement, setStatement] = useState<Statement | null>(null);
+  const { companies, activeCompanyId, setActiveCompanyId } = useActiveMargCompany();
 
   const loadLedgers = useCallback(async () => {
-    const res = await fetch("/api/v1/marg/ledgers");
+    if (!activeCompanyId) {
+      setLedgers([]);
+      setSelectedId("");
+      setStatement(null);
+      return;
+    }
+    const res = await fetch(`/api/v1/marg/ledgers?companyId=${activeCompanyId}`);
     const json = await res.json();
     if (res.ok) {
-      setLedgers(json.data || []);
-      if (!selectedId && json.data?.length) setSelectedId(json.data[0]._id);
+      const list: Ledger[] = json.data || [];
+      setLedgers(list);
+      setSelectedId(list[0]?._id || "");
+      if (list.length === 0) setStatement(null);
     }
-  }, [selectedId]);
+  }, [activeCompanyId]);
 
   useEffect(() => {
     loadLedgers();
   }, [loadLedgers]);
 
   useEffect(() => {
-    if (!selectedId) return;
-    fetch(`/api/v1/marg/ledgers?ledgerId=${selectedId}`)
+    if (!selectedId || !activeCompanyId) return;
+    fetch(`/api/v1/marg/ledgers?ledgerId=${selectedId}&companyId=${activeCompanyId}`)
       .then((r) => r.json())
       .then((j) => setStatement(j.statement || null));
-  }, [selectedId]);
+  }, [selectedId, activeCompanyId]);
 
   let running = 0;
 
   return (
     <div className="space-y-5">
+      <ActiveCompanyBar companies={companies} activeCompanyId={activeCompanyId} onChange={setActiveCompanyId} />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">9. Ledger Account Listing & Statement</h1>

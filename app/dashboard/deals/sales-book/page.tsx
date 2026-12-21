@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { BookText } from "lucide-react";
+import { ActiveCompanyBar, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 type LinkedVoucher = { _id: string; voucherNo: string; voucherDate: string; amount: number; mode: string; cashBankName: string };
 type SalesBookRow = {
@@ -18,12 +19,17 @@ type SalesBookRow = {
 
 export default function MargSalesBookPage() {
   const [rows, setRows] = useState<SalesBookRow[]>([]);
+  const { companies, activeCompanyId, setActiveCompanyId } = useActiveMargCompany();
 
   useEffect(() => {
-    fetch("/api/v1/marg/bills?billType=SALES")
+    if (!activeCompanyId) {
+      setRows([]);
+      return;
+    }
+    fetch(`/api/v1/marg/bills?billType=SALES&companyId=${activeCompanyId}`)
       .then((r) => r.json())
       .then((j) => setRows(j.data || []));
-  }, []);
+  }, [activeCompanyId]);
 
   const totalSales = rows.reduce((s, r) => s + r.grandTotal, 0);
   const totalCredited = rows.reduce((s, r) => s + r.paidAmount, 0);
@@ -31,6 +37,7 @@ export default function MargSalesBookPage() {
 
   return (
     <div className="space-y-5">
+      <ActiveCompanyBar companies={companies} activeCompanyId={activeCompanyId} onChange={setActiveCompanyId} />
       <div>
         <h1 className="text-xl font-semibold text-slate-900">10. Sales Book (Linked with Receipts)</h1>
         <p className="text-xs text-slate-500">
