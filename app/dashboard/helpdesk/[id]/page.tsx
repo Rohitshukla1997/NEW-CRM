@@ -471,18 +471,6 @@ export default function HelpdeskTicket360Page() {
                 <div className="text-[10px] text-slate-400">Created By</div>
                 <div className="font-medium text-slate-800 truncate">{ticket.createdByName || "System"}</div>
               </div>
-              <div className="p-2 rounded-lg bg-slate-50/70">
-                <div className="text-[10px] text-slate-400">First Resp Due</div>
-                <div className="font-medium text-slate-800">
-                  {ticket.firstResponseDueAt ? new Date(ticket.firstResponseDueAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
-                </div>
-              </div>
-              <div className="p-2 rounded-lg bg-slate-50/70">
-                <div className="text-[10px] text-slate-400">Resolution Due</div>
-                <div className="font-medium text-slate-800">
-                  {ticket.resolutionDueAt ? new Date(ticket.resolutionDueAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "—"}
-                </div>
-              </div>
             </div>
           </div>
 
