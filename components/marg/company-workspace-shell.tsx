@@ -21,6 +21,7 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
+import { matchMargCompany } from "@/components/marg/active-company-bar";
 
 type CompanyInfo = {
   _id: string;
@@ -42,7 +43,7 @@ export function CompanyWorkspaceShell({ children }: { children: React.ReactNode 
     fetch("/api/v1/marg/companies")
       .then((r) => r.json())
       .then((j) => {
-        const found = (j.data || []).find((c: CompanyInfo) => c._id === companyId) || null;
+        const found = matchMargCompany<CompanyInfo>(j.data || [], companyId) || null;
         setCompany(found);
       })
       .catch(() => {});

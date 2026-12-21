@@ -57,18 +57,50 @@ export default function CompanyWorkspaceDashboardPage() {
   const params = useParams<{ companyId: string }>();
   const companyId = params?.companyId || "";
   const [data, setData] = useState<DashboardData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const load = React.useCallback(async () => {
     if (!companyId) return;
-    fetch(`/api/v1/marg/companies/${companyId}/dashboard`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j) => {
-        if (j) setData(j);
-      });
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await fetch(`/api/v1/marg/companies/${encodeURIComponent(companyId)}/dashboard`);
+      const j = await r.json().catch(() => null);
+      if (!r.ok) {
+        setError(j?.error || `Failed to load dashboard (${r.status})`);
+        setData(null);
+        return;
+      }
+      if (j) setData(j);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Network error loading dashboard");
+    } finally {
+      setLoading(false);
+    }
   }, [companyId]);
 
-  if (!data) {
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (loading) {
     return <div className="p-8 text-xs text-slate-500">Loading company dashboard...</div>;
+  }
+
+  if (error || !data) {
+    return (
+      <div className="p-8 bg-white border border-red-200 rounded-xl text-xs space-y-2">
+        <div className="font-semibold text-red-600">{error || "Company dashboard unavailable."}</div>
+        <button
+          type="button"
+          onClick={load}
+          className="px-3 py-1.5 rounded bg-slate-900 text-white text-xs cursor-pointer"
+        >
+          Retry
+        </button>
+      </div>
+    );
   }
 
   const { company, stats, recentBills, recentVouchers, recentExpenses = [] } = data;

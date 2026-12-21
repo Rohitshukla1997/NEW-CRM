@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { Types } from "mongoose";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { guardApiRoute } from "@/lib/auth/policy";
 import {
@@ -23,35 +24,54 @@ export async function GET(
     if (!guard.ok) return guard.response;
 
     const { id } = await context.params;
+    const rawParam = decodeURIComponent(id || "").trim();
     const conn = await getCoreConnection();
 
-    const [company, bills, items, ledgers, cashBanks, vouchers, proformas, gstRecords, expenses] = await Promise.all([
-      getMargCompanyModel(conn).findOne({ _id: id, tenantId: guard.user.tenantId }).lean(),
-      getMargBillModel(conn)
-        .find({ tenantId: guard.user.tenantId, companyId: id, status: { $nin: ["DRAFT", "CANCELLED"] } })
-        .sort({ billDate: -1 })
-        .lean(),
-      getMargItemModel(conn).find({ tenantId: guard.user.tenantId, companyId: id }).lean(),
-      getMargLedgerModel(conn).find({ tenantId: guard.user.tenantId, companyId: id }).lean(),
-      getMargCashBankModel(conn).find({ tenantId: guard.user.tenantId, companyId: id }).lean(),
-      getMargVoucherModel(conn)
-        .find({ tenantId: guard.user.tenantId, companyId: id, status: { $ne: "CANCELLED" } })
-        .sort({ voucherDate: -1 })
-        .limit(10)
-        .lean(),
-      getMargProformaModel(conn).countDocuments({ tenantId: guard.user.tenantId, companyId: id }),
-      getMargGstRecordModel(conn)
-        .find({ tenantId: guard.user.tenantId, companyId: id, isReversed: false })
-        .lean(),
-      getMargExpenseModel(conn)
-        .find({ tenantId: guard.user.tenantId, companyId: id, status: "POSTED" })
-        .sort({ expenseDate: -1, createdAt: -1 })
-        .lean(),
-    ]);
+    let company = Types.ObjectId.isValid(rawParam)
+      ? await getMargCompanyModel(conn).findOne({ _id: rawParam, tenantId: guard.user.tenantId }).lean()
+      : null;
+
+    if (!company) {
+      const allCompanies = await getMargCompanyModel(conn).find({ tenantId: guard.user.tenantId }).lean();
+      const slugify = (s: string) =>
+        (s || "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+      const lower = rawParam.toLowerCase();
+      company =
+        allCompanies.find(
+          (c) =>
+            c.companyCode?.toLowerCase() === lower ||
+            slugify(c.name) === lower ||
+            c.name?.toLowerCase() === lower
+        ) || null;
+    }
 
     if (!company) {
       return NextResponse.json({ error: "Company not found" }, { status: 404 });
     }
+
+    const companyId = String(company._id);
+    const [bills, items, ledgers, cashBanks, vouchers, proformas, gstRecords, expenses] = await Promise.all([
+      getMargBillModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId, status: { $nin: ["DRAFT", "CANCELLED"] } })
+        .sort({ billDate: -1 })
+        .lean(),
+      getMargItemModel(conn).find({ tenantId: guard.user.tenantId, companyId }).lean(),
+      getMargLedgerModel(conn).find({ tenantId: guard.user.tenantId, companyId }).lean(),
+      getMargCashBankModel(conn).find({ tenantId: guard.user.tenantId, companyId }).lean(),
+      getMargVoucherModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId, status: { $ne: "CANCELLED" } })
+        .sort({ voucherDate: -1 })
+        .limit(10)
+        .lean(),
+      getMargProformaModel(conn).countDocuments({ tenantId: guard.user.tenantId, companyId }),
+      getMargGstRecordModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId, isReversed: false })
+        .lean(),
+      getMargExpenseModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId, status: "POSTED" })
+        .sort({ expenseDate: -1, createdAt: -1 })
+        .lean(),
+    ]);
 
     const salesBills = bills.filter((b) => b.billType === "SALES");
     const purchaseBills = bills.filter((b) => b.billType === "PURCHASE");

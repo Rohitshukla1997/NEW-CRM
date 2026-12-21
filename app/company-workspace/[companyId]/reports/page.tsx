@@ -1,13 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
 import { Download, FileSpreadsheet } from "lucide-react";
 import ExcelJS from "exceljs";
 import jsPDF from "jspdf";
 import autoTable from "jspdf-autotable";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 const REPORTS = [
   { id: "DAY_BOOK", label: "Day Book (Posted Journals)" },
@@ -28,8 +28,7 @@ const REPORTS = [
 type Obj = Record<string, unknown>;
 
 export default function CompanyReportsPage() {
-  const params = useParams<{ companyId: string }>();
-  const companyId = params?.companyId || "";
+  const { activeCompanyId: companyId } = useActiveMargCompany();
   const [report, setReport] = useState("DAY_BOOK");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");

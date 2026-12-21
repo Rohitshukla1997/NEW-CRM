@@ -15,6 +15,29 @@ export type MargCompanyOption = {
   isDefault?: boolean;
 };
 
+export function toCompanySlug(name: string): string {
+  return (name || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function matchMargCompany<T extends { _id: string; companyCode?: string; name: string }>(
+  list: T[],
+  param: string
+): T | undefined {
+  const decoded = decodeURIComponent(param || "").trim();
+  const lower = decoded.toLowerCase();
+  return list.find(
+    (c) =>
+      c._id === decoded ||
+      (c.companyCode && c.companyCode.toLowerCase() === lower) ||
+      toCompanySlug(c.name) === lower ||
+      c.name.toLowerCase() === lower
+  );
+}
+
 const STORAGE_KEY = "marg_active_company_id";
 
 export function setStoredMargCompanyId(id: string) {
@@ -27,8 +50,9 @@ export function setStoredMargCompanyId(id: string) {
 export function useActiveMargCompany() {
   const params = useParams<{ companyId?: string }>();
   const routeCompanyId = params?.companyId ? String(params.companyId) : "";
+  const isHexId = /^[0-9a-fA-F]{24}$/.test(routeCompanyId);
   const [companies, setCompanies] = useState<MargCompanyOption[]>([]);
-  const [activeCompanyId, setActiveCompanyIdState] = useState<string>(routeCompanyId);
+  const [activeCompanyId, setActiveCompanyIdState] = useState<string>(isHexId ? routeCompanyId : "");
   const [loading, setLoading] = useState(true);
 
   const loadCompanies = useCallback(async () => {
@@ -40,8 +64,10 @@ export function useActiveMargCompany() {
       setCompanies(list);
 
       if (routeCompanyId) {
-        setActiveCompanyIdState(routeCompanyId);
-        if (typeof window !== "undefined") localStorage.setItem(STORAGE_KEY, routeCompanyId);
+        const matched = matchMargCompany(list, routeCompanyId);
+        const resolvedId = matched?._id || (isHexId ? routeCompanyId : "");
+        setActiveCompanyIdState(resolvedId);
+        if (resolvedId && typeof window !== "undefined") localStorage.setItem(STORAGE_KEY, resolvedId);
         return;
       }
 

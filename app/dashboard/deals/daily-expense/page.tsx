@@ -24,6 +24,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ActiveCompanyBar, useActiveMargCompany } from "@/components/marg/active-company-bar";
+import { DateRangeFilter } from "@/components/ui/DateRangeFilter";
+import type { DateRange } from "react-day-picker";
 
 type Category = { _id: string; code: string; name: string; expenseNature: "DIRECT" | "INDIRECT"; isSystem: boolean };
 type CashBank = { _id: string; name: string; kind: "CASH" | "BANK"; currentBalance: number };
@@ -85,6 +87,7 @@ export default function MargDailyExpensePage() {
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [dateRange, setDateRange] = useState<DateRange | undefined>(undefined);
 
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -396,8 +399,18 @@ export default function MargDailyExpensePage() {
               <option value="REJECTED">Rejected</option>
               <option value="CANCELLED">Cancelled</option>
             </select>
-            <Input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-36 h-9" />
-            <Input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-36 h-9" />
+            <DateRangeFilter
+              value={dateRange}
+              onChange={(range) => {
+                setDateRange(range);
+                const fmt = (d?: Date) =>
+                  d
+                    ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+                    : "";
+                setFromDate(fmt(range?.from));
+                setToDate(fmt(range?.to || range?.from));
+              }}
+            />
             <Button variant="outline" size="sm" onClick={exportExcel}><FileSpreadsheet className="h-3.5 w-3.5 mr-1" /> Excel</Button>
             <Button variant="outline" size="sm" onClick={exportPdf}><Download className="h-3.5 w-3.5 mr-1" /> PDF</Button>
           </div>

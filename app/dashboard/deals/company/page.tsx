@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { setStoredMargCompanyId, useActiveMargCompany } from "@/components/marg/active-company-bar";
+import { setStoredMargCompanyId, toCompanySlug, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 type Company = { _id: string; companyCode: string; name: string; gstin: string; financialYear: string; state: string; address: string; phone: string; email: string };
 const EMPTY = { companyCode: "", name: "", gstin: "", financialYear: "2026-2027", state: "", address: "", phone: "", email: "" };
@@ -104,7 +104,7 @@ export default function MargCompanyPage() {
                 <td className="py-2.5 px-3 text-slate-500">{r.state} {r.phone ? `· ${r.phone}` : ""}</td>
                 <td className="py-2.5 px-3 text-right">
                   <div className="inline-flex items-center gap-1.5">
-                    <Link href={`/company-workspace/${r._id}`}>
+                    <Link href={`/company-workspace/${toCompanySlug(r.name) || r._id}`}>
                       <Button
                         variant="outline"
                         size="sm"
