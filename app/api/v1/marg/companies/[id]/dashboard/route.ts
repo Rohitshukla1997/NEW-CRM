@@ -11,6 +11,7 @@ import {
 } from "@/models/MargErp";
 import { getMargProformaModel } from "@/models/MargProforma";
 import { getMargGstRecordModel } from "@/models/MargGstRecord";
+import { getMargExpenseModel } from "@/models/MargExpense";
 import { round2 } from "@/lib/marg/decimal";
 
 export async function GET(
@@ -24,7 +25,7 @@ export async function GET(
     const { id } = await context.params;
     const conn = await getCoreConnection();
 
-    const [company, bills, items, ledgers, cashBanks, vouchers, proformas, gstRecords] = await Promise.all([
+    const [company, bills, items, ledgers, cashBanks, vouchers, proformas, gstRecords, expenses] = await Promise.all([
       getMargCompanyModel(conn).findOne({ _id: id, tenantId: guard.user.tenantId }).lean(),
       getMargBillModel(conn)
         .find({ tenantId: guard.user.tenantId, companyId: id, status: { $nin: ["DRAFT", "CANCELLED"] } })
@@ -42,6 +43,10 @@ export async function GET(
       getMargGstRecordModel(conn)
         .find({ tenantId: guard.user.tenantId, companyId: id, isReversed: false })
         .lean(),
+      getMargExpenseModel(conn)
+        .find({ tenantId: guard.user.tenantId, companyId: id, status: "POSTED" })
+        .sort({ expenseDate: -1, createdAt: -1 })
+        .lean(),
     ]);
 
     if (!company) {
@@ -54,11 +59,24 @@ export async function GET(
     const totalSales = round2(salesBills.reduce((s, b) => s + (b.grandTotal || 0), 0));
     const totalReceivable = round2(salesBills.reduce((s, b) => s + (b.balanceDue || 0), 0));
     const totalPurchase = round2(purchaseBills.reduce((s, b) => s + (b.grandTotal || 0), 0));
-    const totalPayable = round2(purchaseBills.reduce((s, b) => s + (b.balanceDue || 0), 0));
+    const unpaidExpenses = round2(expenses.reduce((s, e) => s + (e.balanceDue || 0), 0));
+    const totalPayable = round2(purchaseBills.reduce((s, b) => s + (b.balanceDue || 0), 0) + unpaidExpenses);
+
     const cashBalance = round2(cashBanks.filter((c) => c.kind === "CASH").reduce((s, c) => s + (c.currentBalance || 0), 0));
     const bankBalance = round2(cashBanks.filter((c) => c.kind === "BANK").reduce((s, c) => s + (c.currentBalance || 0), 0));
     const cashBankBalance = round2(cashBalance + bankBalance);
     const stockValue = round2(items.reduce((s, i) => s + (i.currentStock || 0) * (i.purchaseRate || i.saleRate || 0), 0));
+
+    const monthStr = new Date().toISOString().slice(0, 7);
+    const totalExpenses = round2(expenses.reduce((s, e) => s + (e.totalAmount || 0), 0));
+    const monthExpenses = round2(
+      expenses
+        .filter((e) => new Date(e.expenseDate).toISOString().slice(0, 7) === monthStr)
+        .reduce((s, e) => s + (e.totalAmount || 0), 0)
+    );
+    const expenseTaxable = round2(
+      expenses.reduce((s, e) => s + (e.isGstEligible ? e.taxableAmount || 0 : e.totalAmount || 0), 0)
+    );
 
     const outputGst = round2(
       gstRecords
@@ -73,7 +91,8 @@ export async function GET(
     const gstLiability = round2(Math.max(0, outputGst - gstInputCredit));
     const netProfit = round2(
       salesBills.reduce((s, b) => s + (b.taxableAmount || b.subtotal || 0), 0) -
-        purchaseBills.reduce((s, b) => s + (b.taxableAmount || b.subtotal || 0), 0)
+        purchaseBills.reduce((s, b) => s + (b.taxableAmount || b.subtotal || 0), 0) -
+        expenseTaxable
     );
 
     return NextResponse.json({
@@ -92,12 +111,17 @@ export async function GET(
         proformaCount: proformas,
         salesCount: salesBills.length,
         purchaseCount: purchaseBills.length,
+        totalExpenses,
+        monthExpenses,
+        unpaidExpenses,
+        expenseCount: expenses.length,
         gstLiability,
         gstInputCredit,
         netProfit,
       },
       recentBills: bills.slice(0, 8),
       recentVouchers: vouchers.slice(0, 8),
+      recentExpenses: expenses.slice(0, 8),
     });
   } catch (err) {
     return NextResponse.json(

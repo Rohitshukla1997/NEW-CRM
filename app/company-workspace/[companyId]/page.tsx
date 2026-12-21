@@ -8,6 +8,7 @@ import {
   Landmark,
   Package,
   Receipt,
+  ReceiptText,
   ShoppingBag,
   Users,
   Wallet,
@@ -39,12 +40,17 @@ type DashboardData = {
     proformaCount: number;
     salesCount: number;
     purchaseCount: number;
+    totalExpenses?: number;
+    monthExpenses?: number;
+    unpaidExpenses?: number;
+    expenseCount?: number;
     gstLiability?: number;
     gstInputCredit?: number;
     netProfit?: number;
   };
   recentBills: { _id: string; billNo: string; billType: string; ledgerName: string; grandTotal: number; balanceDue: number; paymentStatus: string }[];
   recentVouchers: { _id: string; voucherNo: string; voucherType: string; ledgerName: string; cashBankName: string; amount: number }[];
+  recentExpenses?: { _id: string; expenseNo: string; categoryName: string; title: string; totalAmount: number; balanceDue: number; paymentStatus: string; cashBankName: string }[];
 };
 
 export default function CompanyWorkspaceDashboardPage() {
@@ -65,7 +71,7 @@ export default function CompanyWorkspaceDashboardPage() {
     return <div className="p-8 text-xs text-slate-500">Loading company dashboard...</div>;
   }
 
-  const { company, stats, recentBills, recentVouchers } = data;
+  const { company, stats, recentBills, recentVouchers, recentExpenses = [] } = data;
   const base = `/company-workspace/${companyId}`;
 
   return (
@@ -127,6 +133,14 @@ export default function CompanyWorkspaceDashboardPage() {
           <div className="text-[11px] text-slate-400 mt-0.5">Customers & Suppliers</div>
         </Link>
 
+        <Link href={`${base}/daily-expense`} className="bg-white border border-slate-200 rounded-xl p-4 hover:border-slate-300 transition">
+          <div className="text-slate-500 flex items-center gap-1"><ReceiptText className="h-3.5 w-3.5 text-rose-600" /> Expenses ({stats.expenseCount ?? 0})</div>
+          <div className="text-lg font-bold text-rose-700 mt-1">₹{(stats.totalExpenses ?? 0).toLocaleString()}</div>
+          <div className="text-[11px] text-slate-500 mt-0.5">
+            Month: ₹{(stats.monthExpenses ?? 0).toLocaleString()} · Due: ₹{(stats.unpaidExpenses ?? 0).toLocaleString()}
+          </div>
+        </Link>
+
         <Link href={`${base}/reports`} className="bg-white border border-slate-200 rounded-xl p-4 hover:border-slate-300 transition">
           <div className="text-slate-500 flex items-center gap-1"><Wallet className="h-3.5 w-3.5 text-amber-600" /> Net Profit & GST</div>
           <div className={`text-lg font-bold mt-1 ${(stats.netProfit ?? 0) >= 0 ? "text-emerald-700" : "text-red-600"}`}>
@@ -139,7 +153,7 @@ export default function CompanyWorkspaceDashboardPage() {
       </div>
 
       {/* Recent Activity */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
         <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
           <div className="text-sm font-semibold text-slate-900">Recent Bills</div>
           {recentBills.length === 0 ? (
@@ -176,6 +190,32 @@ export default function CompanyWorkspaceDashboardPage() {
                   </div>
                   <div className={`font-bold ${v.voucherType === "RECEIPT" ? "text-emerald-700" : "text-red-600"}`}>
                     ₹{v.amount.toLocaleString()}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-2.5">
+          <div className="flex justify-between items-center">
+            <div className="text-sm font-semibold text-slate-900">Recent Daily Expenses</div>
+            <Link href={`${base}/daily-expense`} className="text-[11px] text-blue-600 hover:underline">View All</Link>
+          </div>
+          {recentExpenses.length === 0 ? (
+            <div className="py-6 text-center text-slate-400">No expenses posted for this company yet.</div>
+          ) : (
+            <div className="divide-y">
+              {recentExpenses.map((ex) => (
+                <div key={ex._id} className="py-2 flex justify-between items-center">
+                  <div>
+                    <span className="font-mono font-semibold">{ex.expenseNo}</span> ·{" "}
+                    <span className="text-slate-500">{ex.categoryName}</span> — {ex.title}
+                    <div className="text-[10px] text-slate-400">{ex.cashBankName || "Vendor Payable"}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-bold text-rose-700">₹{ex.totalAmount.toLocaleString()}</div>
+                    <div className="text-[10px] text-slate-400">{ex.paymentStatus}</div>
                   </div>
                 </div>
               ))}

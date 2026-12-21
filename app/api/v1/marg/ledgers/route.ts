@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { guardApiRoute } from "@/lib/auth/policy";
 import { getMargBillModel, getMargLedgerModel, getMargReturnModel, getMargVoucherModel } from "@/models/MargErp";
+import { getMargExpenseModel } from "@/models/MargExpense";
 
 export async function GET(req: NextRequest) {
   const guard = await guardApiRoute(req, { resourceType: "Ledger", action: "list" });
@@ -23,10 +24,19 @@ export async function GET(req: NextRequest) {
     const ledger = ledgers.find((l) => String(l._id) === ledgerId) || null;
     const billQ: Record<string, unknown> = { tenantId: guard.user.tenantId, ledgerId };
     if (companyId) billQ.companyId = companyId;
-    const [bills, vouchers, returns] = await Promise.all([
+    const [bills, vouchers, returns, vendorExpenses] = await Promise.all([
       Bill.find(billQ).sort({ billDate: 1 }).lean(),
       Voucher.find(billQ).sort({ voucherDate: 1 }).lean(),
       Return.find(billQ).sort({ returnDate: 1 }).lean(),
+      getMargExpenseModel(conn)
+        .find({
+          tenantId: guard.user.tenantId,
+          ...(companyId ? { companyId } : {}),
+          vendorLedgerId: ledgerId,
+          status: "POSTED",
+        })
+        .sort({ expenseDate: 1 })
+        .lean(),
     ]);
 
     const entries: {
@@ -85,6 +95,20 @@ export async function GET(req: NextRequest) {
         type: r.returnType,
         debit: r.returnType === "PURCHASE_RETURN" ? r.totalAmount : 0,
         credit: r.returnType === "SALES_RETURN" ? r.totalAmount : 0,
+      });
+    }
+
+    for (const ex of vendorExpenses) {
+      entries.push({
+        date: String(ex.expenseDate),
+        refNo: ex.expenseNo,
+        particulars: `Expense (${ex.categoryName}): ${ex.title}`,
+        type: "EXPENSE",
+        debit: ex.paidAmount || 0,
+        credit: ex.totalAmount || 0,
+        billTotal: ex.totalAmount,
+        paidAmount: ex.paidAmount,
+        balanceDue: ex.balanceDue,
       });
     }
 
