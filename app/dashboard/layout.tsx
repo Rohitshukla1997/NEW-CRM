@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { getSessionUser } from "@/lib/auth/session";
 import { DashboardShell } from "@/components/dashboard-shell";
 
+export const instant = false;
+
 /**
  * Server layout: the session cookie is read once per request on the server,
  * so the sidebar, header and every page get the user in the first render
