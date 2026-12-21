@@ -384,21 +384,21 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
       </div>
 
       <div className="bg-white border border-slate-200 rounded-lg overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead className="bg-slate-50 border-b text-left text-slate-600">
+        <table className="w-full text-xs border-collapse">
+          <thead className="bg-slate-50 border-b border-slate-200 text-left text-slate-600">
             <tr>
-              <th className="py-2.5 px-3">Bill #</th>
-              <th className="py-2.5 px-3">Date</th>
-              <th className="py-2.5 px-3">Party</th>
-              <th className="py-2.5 px-3">Tax (GST)</th>
-              <th className="py-2.5 px-3">Total</th>
-              <th className="py-2.5 px-3">Balance</th>
-              <th className="py-2.5 px-3">Doc Status</th>
-              <th className="py-2.5 px-3">Payment</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Bill #</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Date</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Party</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Tax (GST)</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Total</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Balance</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Doc Status</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">Payment</th>
               <th className="py-2.5 px-3 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody className="divide-y">
+          <tbody className="divide-y divide-slate-200">
             {bills.length === 0 ? (
               <tr>
                 <td colSpan={9} className="py-8 text-center text-slate-400">
@@ -411,16 +411,16 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                 const totalTax = (b.cgstTotal || 0) + (b.sgstTotal || 0) + (b.igstTotal || 0);
                 return (
                   <tr key={b._id} className="hover:bg-slate-50">
-                    <td className="py-2.5 px-3 font-mono">{b.billNo}</td>
-                    <td className="py-2.5 px-3">{new Date(b.billDate).toLocaleDateString()}</td>
-                    <td className="py-2.5 px-3 font-medium text-slate-900">
+                    <td className="py-2.5 px-3 font-mono border-r border-slate-200">{b.billNo}</td>
+                    <td className="py-2.5 px-3 border-r border-slate-200">{new Date(b.billDate).toLocaleDateString()}</td>
+                    <td className="py-2.5 px-3 font-medium text-slate-900 border-r border-slate-200">
                       {b.ledgerName}
                       {b.partyGstin && <div className="text-[10px] font-mono text-slate-400">{b.partyGstin}</div>}
                     </td>
-                    <td className="py-2.5 px-3 text-slate-600">₹{totalTax.toLocaleString()}</td>
-                    <td className="py-2.5 px-3 font-semibold">₹{b.grandTotal.toLocaleString()}</td>
-                    <td className="py-2.5 px-3 text-red-600 font-semibold">₹{b.balanceDue.toLocaleString()}</td>
-                    <td className="py-2.5 px-3">
+                    <td className="py-2.5 px-3 text-slate-600 border-r border-slate-200">₹{totalTax.toLocaleString()}</td>
+                    <td className="py-2.5 px-3 font-semibold border-r border-slate-200">₹{b.grandTotal.toLocaleString()}</td>
+                    <td className="py-2.5 px-3 text-red-600 font-semibold border-r border-slate-200">₹{b.balanceDue.toLocaleString()}</td>
+                    <td className="py-2.5 px-3 border-r border-slate-200">
                       <span
                         className={`px-2 py-0.5 rounded text-[10px] font-medium ${
                           docStatus === "POSTED"
@@ -433,7 +433,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                         {docStatus}
                       </span>
                     </td>
-                    <td className="py-2.5 px-3">
+                    <td className="py-2.5 px-3 border-r border-slate-200">
                       <span className="px-2 py-0.5 rounded bg-slate-100 text-[10px]">{b.paymentStatus}</span>
                     </td>
                     <td className="py-2.5 px-3 text-right">

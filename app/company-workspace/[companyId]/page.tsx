@@ -293,7 +293,10 @@ export default function CompanyWorkspaceDashboardPage() {
               <div className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
                 <Landmark className="h-4 w-4 text-slate-500" /> Company Bank Accounts
               </div>
-              <Link href={`/dashboard/deals/company/${companyId}/edit`} className="text-[11px] text-blue-600 hover:underline">
+              <Link
+                href={`/dashboard/deals/company/${company._id}/edit?tab=banks`}
+                className="text-[11px] text-blue-600 hover:underline"
+              >
                 Manage
               </Link>
             </div>

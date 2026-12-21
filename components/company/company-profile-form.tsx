@@ -235,6 +235,13 @@ export function CompanyProfileForm({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeTab, setActiveTab] = useState<TabId>("general");
+
+  useEffect(() => {
+    const tabParam = new URLSearchParams(window.location.search).get("tab");
+    if (tabParam && TABS.some((t) => t.id === tabParam)) {
+      setActiveTab(tabParam as TabId);
+    }
+  }, []);
   const [form, setForm] = useState<CompanyFormState>(EMPTY_FORM);
   const [initialSnapshot, setInitialSnapshot] = useState<string>(JSON.stringify(EMPTY_FORM));
   const [abbreviationTouched, setAbbreviationTouched] = useState(mode === "edit");
