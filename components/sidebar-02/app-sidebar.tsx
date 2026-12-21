@@ -191,6 +191,7 @@ const allCrmRoutes: Route[] = [
     link: "/dashboard/helpdesk",
     subs: [
       { id: "hd_tickets", title: "Ticket Management", link: "/dashboard/helpdesk" },
+      { id: "hd_categories", title: "Category Master", link: "/dashboard/helpdesk/categories" },
       { id: "hd_customers", title: "Customer Management", link: "/dashboard/helpdesk/customers" },
       { id: "hd_insights", title: "Insights & Reporting", link: "/dashboard/helpdesk/insights" },
     ],

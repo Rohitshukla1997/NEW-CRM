@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { BarChart3, CheckCircle2, Clock, AlertCircle, Ticket } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { BarChart3, CheckCircle2, Clock, AlertCircle, Search, Ticket } from "lucide-react";
+import { DateRangeFilter } from "@/components/ui/date-range-filter";
+import { Input } from "@/components/ui/input";
 
 type InsightsPayload = {
   summary: {
@@ -39,12 +41,29 @@ type InsightsPayload = {
 
 export default function HelpdeskInsightsPage() {
   const [data, setData] = useState<InsightsPayload | null>(null);
+  const [startDate, setStartDate] = useState<string | undefined>(undefined);
+  const [endDate, setEndDate] = useState<string | undefined>(undefined);
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [priorityFilter, setPriorityFilter] = useState("ALL");
+  const [search, setSearch] = useState("");
+
+  const load = useCallback(async () => {
+    const qs = new URLSearchParams();
+    if (startDate) qs.set("startDate", startDate);
+    if (endDate) qs.set("endDate", endDate);
+    if (statusFilter !== "ALL") qs.set("status", statusFilter);
+    if (priorityFilter !== "ALL") qs.set("priority", priorityFilter);
+    if (search.trim()) qs.set("search", search.trim());
+    const q = qs.toString();
+    const res = await fetch(`/api/v1/helpdesk/insights${q ? `?${q}` : ""}`);
+    const json = await res.json();
+    if (res.ok) setData(json);
+  }, [startDate, endDate, statusFilter, priorityFilter, search]);
 
   useEffect(() => {
-    fetch("/api/v1/helpdesk/insights")
-      .then((r) => r.json())
-      .then((j) => setData(j));
-  }, []);
+    const t = setTimeout(() => load(), 250);
+    return () => clearTimeout(t);
+  }, [load]);
 
   if (!data) return <div className="p-8 text-xs text-slate-500">Loading helpdesk insights...</div>;
 
@@ -52,11 +71,59 @@ export default function HelpdeskInsightsPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold text-slate-900">Insights & Reporting</h1>
-        <p className="text-xs text-slate-500">
-          Team dashboard for pending/overdue volume, SLA compliance, response times, and per-ticket granular analytics.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold text-slate-900">Insights & Reporting</h1>
+          <p className="text-xs text-slate-500">
+            Team dashboard for pending/resolved volume, response times, and per-ticket granular analytics.
+          </p>
+        </div>
+        <div className="w-60">
+          <DateRangeFilter
+            placeholder="Filter by Date Range"
+            allowFutureDates={false}
+            onDateRangeChange={(_s, _e, sStr, eStr) => {
+              setStartDate(sStr);
+              setEndDate(eStr);
+            }}
+          />
+        </div>
+      </div>
+
+      {/* Filters Bar */}
+      <div className="bg-white border border-slate-200 rounded-lg p-3 flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search ticket #, subject, customer, or agent..."
+            className="pl-8 h-8 text-xs"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
+        >
+          <option value="ALL">All Statuses</option>
+          <option value="OPEN">OPEN</option>
+          <option value="REPLIED">REPLIED</option>
+          <option value="ON_HOLD">ON_HOLD</option>
+          <option value="RESOLVED">RESOLVED</option>
+          <option value="OVERDUE">OVERDUE</option>
+        </select>
+        <select
+          value={priorityFilter}
+          onChange={(e) => setPriorityFilter(e.target.value)}
+          className="h-8 text-xs border border-slate-200 rounded-md px-2 bg-white"
+        >
+          <option value="ALL">All Priorities</option>
+          <option value="LOW">LOW</option>
+          <option value="MEDIUM">MEDIUM</option>
+          <option value="HIGH">HIGH</option>
+          <option value="URGENT">URGENT</option>
+        </select>
       </div>
 
       {/* KPI Cards */}
@@ -74,8 +141,8 @@ export default function HelpdeskInsightsPage() {
           <div className="text-2xl font-bold text-red-600 mt-1">{summary.overdue}</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-3.5">
-          <div className="text-[11px] text-slate-500 flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> SLA Compliance</div>
-          <div className="text-2xl font-bold text-emerald-700 mt-1">{summary.slaCompliant}%</div>
+          <div className="text-[11px] text-slate-500 flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Resolved</div>
+          <div className="text-2xl font-bold text-emerald-700 mt-1">{summary.resolved}</div>
         </div>
         <div className="bg-white border border-slate-200 rounded-lg p-3.5">
           <div className="text-[11px] text-slate-500">Avg First Response</div>

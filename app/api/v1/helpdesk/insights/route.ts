@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { Types } from "mongoose";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { guardApiRoute } from "@/lib/auth/policy";
 import { getHelpdeskCommentModel, getHelpdeskTicketModel } from "@/models/Helpdesk";
+import { getTicketVisibilityFilter } from "@/lib/helpdesk/assignment";
 
 export async function GET(req: NextRequest) {
   const guard = await guardApiRoute(req, { resourceType: "SupportTicket", action: "list" });
@@ -11,10 +13,50 @@ export async function GET(req: NextRequest) {
   const Ticket = getHelpdeskTicketModel(conn);
   const Comment = getHelpdeskCommentModel(conn);
 
+  const sp = req.nextUrl.searchParams;
+  const status = sp.get("status");
+  const priority = sp.get("priority");
+  const startDate = sp.get("startDate")?.trim();
+  const endDate = sp.get("endDate")?.trim();
+  const search = sp.get("search")?.trim();
+
+  const visibility = getTicketVisibilityFilter(guard.user);
+  const query: Record<string, unknown> = { ...visibility };
+  if (status && status !== "ALL") query.status = status;
+  if (priority && priority !== "ALL") query.priority = priority;
+  if (startDate || endDate) {
+    const dateFilter: Record<string, Date> = {};
+    if (startDate) {
+      const s = new Date(`${startDate}T00:00:00.000`);
+      if (!isNaN(s.getTime())) dateFilter.$gte = s;
+    }
+    if (endDate) {
+      const e = new Date(`${endDate}T23:59:59.999`);
+      if (!isNaN(e.getTime())) dateFilter.$lte = e;
+    }
+    if (Object.keys(dateFilter).length > 0) query.createdAt = dateFilter;
+  }
+  if (search) {
+    query.$and = [
+      {
+        $or: [
+          { ticketNumber: { $regex: search, $options: "i" } },
+          { subject: { $regex: search, $options: "i" } },
+          { customerName: { $regex: search, $options: "i" } },
+          { assignedToName: { $regex: search, $options: "i" } },
+        ],
+      },
+    ];
+  }
+
+  const tenantObjId = Types.ObjectId.isValid(guard.user.tenantId)
+    ? new Types.ObjectId(guard.user.tenantId)
+    : guard.user.tenantId;
+
   const [tickets, commentStats] = await Promise.all([
-    Ticket.find({ tenantId: guard.user.tenantId }).sort({ createdAt: -1 }).lean(),
+    Ticket.find(query).sort({ createdAt: -1 }).lean(),
     Comment.aggregate([
-      { $match: { tenantId: guard.user.tenantId } },
+      { $match: { tenantId: tenantObjId } },
       {
         $group: {
           _id: "$ticketId",

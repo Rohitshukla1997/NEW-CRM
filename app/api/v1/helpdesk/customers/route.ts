@@ -92,17 +92,46 @@ export async function PATCH(req: NextRequest) {
   const id = String(body.id || "");
   if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
 
+  if (body.action === "SYNC_ONE") {
+    const updated = await Customer.findOneAndUpdate(
+      { _id: id, tenantId: guard.user.tenantId },
+      {
+        $set: {
+          syncStatus: "SYNCED",
+          erpNextId: body.erpNextId || `CUST-${id.slice(-5).toUpperCase()}`,
+          lastSyncedAt: new Date(),
+        },
+      },
+      { returnDocument: "after" }
+    ).lean();
+    return NextResponse.json({ data: updated });
+  }
+
+  const updates: Record<string, unknown> = {};
+  if (body.name !== undefined) updates.name = body.name;
+  if (body.email !== undefined) updates.email = body.email;
+  if (body.phone !== undefined) updates.phone = body.phone;
+  if (body.company !== undefined) updates.company = body.company;
+  if (body.erpNextId !== undefined) updates.erpNextId = body.erpNextId;
+  if (body.notes !== undefined) updates.notes = body.notes;
+
   const updated = await Customer.findOneAndUpdate(
     { _id: id, tenantId: guard.user.tenantId },
-    {
-      $set: {
-        syncStatus: "SYNCED",
-        erpNextId: body.erpNextId || `CUST-${id.slice(-5).toUpperCase()}`,
-        lastSyncedAt: new Date(),
-      },
-    },
+    { $set: updates },
     { returnDocument: "after" }
   ).lean();
 
   return NextResponse.json({ data: updated });
+}
+
+export async function DELETE(req: NextRequest) {
+  const guard = await guardApiRoute(req, { resourceType: "SupportTicket", action: "delete" });
+  if (!guard.ok) return guard.response;
+
+  const id = req.nextUrl.searchParams.get("id");
+  if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+
+  const conn = await getCoreConnection();
+  await getHelpdeskCustomerModel(conn).deleteOne({ _id: id, tenantId: guard.user.tenantId });
+  return NextResponse.json({ ok: true });
 }

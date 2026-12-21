@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Fragment } from "react";
+import { Fragment, useEffect, useState } from "react";
 import {
   Breadcrumb,
   BreadcrumbItem,
@@ -64,10 +64,42 @@ export function DashboardBreadcrumbs({
     contacts: "Contacts",
     reports: "Reports",
     settings: "Master Settings",
+    helpdesk: "Helpdesk",
+    categories: "Category Master",
+    customers: "Customer Management",
+    insights: "Insights & Reporting",
   },
 }: DashboardBreadcrumbsProps) {
   const pathname = usePathname();
   const segments = pathname.split("/").filter(Boolean);
+  const [dynamicLabels, setDynamicLabels] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const reserved = new Set(["categories", "customers", "insights"]);
+    const isTicketDetail =
+      segments[0] === "dashboard" &&
+      segments[1] === "helpdesk" &&
+      segments[2] &&
+      !reserved.has(segments[2]);
+
+    if (!isTicketDetail) return;
+    const ticketKey = segments[2];
+    if (dynamicLabels[ticketKey]) return;
+
+    let cancelled = false;
+    fetch(`/api/v1/helpdesk/tickets/${encodeURIComponent(ticketKey)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (!cancelled && json?.ticket?.subject) {
+          setDynamicLabels((prev) => ({ ...prev, [ticketKey]: json.ticket.subject }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname, segments, dynamicLabels]);
 
   if (segments.length === 0) return null;
 
@@ -77,7 +109,7 @@ export function DashboardBreadcrumbs({
         {segments.map((segment, index) => {
           const href = "/" + segments.slice(0, index + 1).join("/");
           const isLast = index === segments.length - 1;
-          const label = formatSlug(segment, labelOverrides);
+          const label = dynamicLabels[segment] || formatSlug(segment, labelOverrides);
 
           return (
             <Fragment key={href}>

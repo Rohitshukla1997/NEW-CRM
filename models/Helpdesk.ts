@@ -4,6 +4,15 @@ export type TicketStatus = "OPEN" | "REPLIED" | "ON_HOLD" | "RESOLVED" | "CLOSED
 export type TicketPriority = "LOW" | "MEDIUM" | "HIGH" | "URGENT";
 export type TicketChannel = "EMAIL" | "PORTAL" | "PHONE" | "MANUAL" | "IMPORT";
 
+export interface IHelpdeskStatusHistory {
+  fromStatus: string;
+  toStatus: string;
+  changedAt: Date;
+  changedById?: Types.ObjectId | null;
+  changedByName: string;
+  durationFromPrevMs: number;
+}
+
 export interface IHelpdeskTicket {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
@@ -45,6 +54,7 @@ export interface IHelpdeskTicket {
   createdById?: Types.ObjectId | null;
   createdByName: string;
   department: string;
+  statusHistory: IHelpdeskStatusHistory[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -90,6 +100,16 @@ const HelpdeskTicketSchema = new Schema<IHelpdeskTicket>(
     createdById: { type: Schema.Types.ObjectId, ref: "User", default: null },
     createdByName: { type: String, default: "" },
     department: { type: String, default: "SUPPORT" },
+    statusHistory: [
+      {
+        fromStatus: { type: String, default: "" },
+        toStatus: { type: String, required: true },
+        changedAt: { type: Date, default: Date.now },
+        changedById: { type: Schema.Types.ObjectId, ref: "User", default: null },
+        changedByName: { type: String, default: "" },
+        durationFromPrevMs: { type: Number, default: 0 },
+      },
+    ],
   },
   { timestamps: true }
 );

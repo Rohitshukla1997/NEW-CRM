@@ -5,9 +5,11 @@ import { guardApiRoute } from "@/lib/auth/policy";
 import {
   getHelpdeskCommentModel,
   getHelpdeskConfigModel,
+  getHelpdeskCustomerModel,
   getHelpdeskSavedReplyModel,
   getHelpdeskTicketModel,
 } from "@/models/Helpdesk";
+import { getHelpdeskCategoryModel } from "@/models/HelpdeskCategory";
 import { getUserModel } from "@/models/User";
 import {
   applyAssignmentRules,
@@ -15,6 +17,12 @@ import {
   generateNextTicketNumber,
   resolveSlaForTicket,
 } from "@/lib/helpdesk/engine";
+import {
+  canAssignTicketTo,
+  canUserAssignTickets,
+  getAssignableUsersFilter,
+  getTicketVisibilityFilter,
+} from "@/lib/helpdesk/assignment";
 
 const CreateTicketSchema = z.object({
   subject: z.string().min(2),
@@ -24,6 +32,7 @@ const CreateTicketSchema = z.object({
   category: z.string().default("General"),
   subCategory: z.string().default(""),
   tags: z.array(z.string()).default([]),
+  customerId: z.string().optional().nullable(),
   customerName: z.string().min(1),
   customerEmail: z.string().default(""),
   customerPhone: z.string().default(""),
@@ -36,6 +45,12 @@ const CreateTicketSchema = z.object({
 
 const PatchTicketSchema = z.object({
   id: z.string().min(1),
+  subject: z.string().min(2).optional(),
+  description: z.string().optional(),
+  category: z.string().optional(),
+  customerName: z.string().min(1).optional(),
+  customerEmail: z.string().optional(),
+  customerPhone: z.string().optional(),
   status: z.enum(["OPEN", "REPLIED", "ON_HOLD", "RESOLVED", "CLOSED", "OVERDUE"]).optional(),
   priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional(),
   assignedTeam: z.string().optional(),
@@ -65,6 +80,8 @@ export async function GET(req: NextRequest) {
   const channel = sp.get("channel");
   const tag = sp.get("tag");
   const search = sp.get("search")?.trim();
+  const startDate = sp.get("startDate")?.trim();
+  const endDate = sp.get("endDate")?.trim();
 
   // Auto-flag breached SLA tickets
   const now = new Date();
@@ -78,31 +95,176 @@ export async function GET(req: NextRequest) {
     { $set: { slaBreached: true, status: "OVERDUE" } }
   );
 
-  const query: Record<string, unknown> = { tenantId: guard.user.tenantId };
-  if (status && status !== "ALL") query.status = status;
-  if (priority && priority !== "ALL") query.priority = priority;
-  if (channel && channel !== "ALL") query.channel = channel;
-  if (tag && tag !== "ALL") query.tags = tag;
+  const visibilityFilter = getTicketVisibilityFilter(guard.user);
+  const baseQuery: Record<string, unknown> = { ...visibilityFilter };
+  if (priority && priority !== "ALL") baseQuery.priority = priority;
+  if (channel && channel !== "ALL") baseQuery.channel = channel;
+  if (tag && tag !== "ALL") baseQuery.tags = tag;
+  if (startDate || endDate) {
+    const dateFilter: Record<string, Date> = {};
+    if (startDate) {
+      const s = new Date(`${startDate}T00:00:00.000`);
+      if (!isNaN(s.getTime())) dateFilter.$gte = s;
+    }
+    if (endDate) {
+      const e = new Date(`${endDate}T23:59:59.999`);
+      if (!isNaN(e.getTime())) dateFilter.$lte = e;
+    }
+    if (Object.keys(dateFilter).length > 0) baseQuery.createdAt = dateFilter;
+  }
+
   if (search) {
-    query.$or = [
-      { ticketNumber: { $regex: search, $options: "i" } },
-      { subject: { $regex: search, $options: "i" } },
-      { customerName: { $regex: search, $options: "i" } },
-      { customerEmail: { $regex: search, $options: "i" } },
+    const matchingUsers = await User.find({
+      tenantId: guard.user.tenantId,
+      $or: [
+        { name: { $regex: search, $options: "i" } },
+        { email: { $regex: search, $options: "i" } },
+        { roleTitle: { $regex: search, $options: "i" } },
+      ],
+    })
+      .select("_id")
+      .limit(50)
+      .lean();
+    const matchingUserIds = matchingUsers.map((u) => u._id);
+
+    baseQuery.$and = [
+      {
+        $or: [
+          { ticketNumber: { $regex: search, $options: "i" } },
+          { subject: { $regex: search, $options: "i" } },
+          { customerName: { $regex: search, $options: "i" } },
+          { customerEmail: { $regex: search, $options: "i" } },
+          { customerPhone: { $regex: search, $options: "i" } },
+          { assignedToName: { $regex: search, $options: "i" } },
+          { createdByName: { $regex: search, $options: "i" } },
+          ...(matchingUserIds.length > 0
+            ? [{ assignedToId: { $in: matchingUserIds } }, { createdById: { $in: matchingUserIds } }]
+            : []),
+        ],
+      },
     ];
   }
 
-  const [tickets, config, savedReplies, agents] = await Promise.all([
+  const query: Record<string, unknown> = { ...baseQuery };
+  if (status && status !== "ALL") query.status = status;
+
+  const assignableFilter = getAssignableUsersFilter(guard.user);
+
+  const [tickets, allMatchingStatuses, config, savedReplies, agents, categories] = await Promise.all([
     Ticket.find(query).sort({ createdAt: -1 }).limit(200).lean(),
+    Ticket.find(baseQuery).select("status").lean(),
     Config.findOne({ tenantId: guard.user.tenantId }).lean(),
     SavedReply.find({ tenantId: guard.user.tenantId }).sort({ createdAt: -1 }).lean(),
-    User.find({ tenantId: guard.user.tenantId, isActive: { $ne: false } })
-      .select("_id fullName email department hierarchyLevel")
-      .limit(100)
+    assignableFilter
+      ? User.find(assignableFilter)
+          .select("_id name email department hierarchyLevel roleTitle managerId")
+          .sort({ hierarchyLevel: 1, name: 1 })
+          .limit(150)
+          .lean()
+      : Promise.resolve([]),
+    getHelpdeskCategoryModel(conn)
+      .find({ tenantId: guard.user.tenantId, isActive: { $ne: false } })
+      .select("_id name description")
+      .sort({ name: 1 })
       .lean(),
   ]);
 
-  return NextResponse.json({ data: tickets, config, savedReplies, agents });
+  const Comment = getHelpdeskCommentModel(conn);
+  const ticketIds = tickets.map((t) => t._id);
+  const commentAgg = ticketIds.length
+    ? await Comment.aggregate([
+        { $match: { tenantId: guard.user.tenantId, ticketId: { $in: ticketIds } } },
+        { $sort: { createdAt: -1 } },
+        {
+          $group: {
+            _id: "$ticketId",
+            replyCount: { $sum: 1 },
+            latestBody: { $first: "$body" },
+            latestAuthor: { $first: "$authorName" },
+            latestAt: { $first: "$createdAt" },
+          },
+        },
+      ])
+    : [];
+
+  const commentMap = new Map(commentAgg.map((c) => [String(c._id), c]));
+
+  const userIds = Array.from(
+    new Set(
+      tickets
+        .flatMap((t) => [t.createdById ? String(t.createdById) : null, t.assignedToId ? String(t.assignedToId) : null])
+        .filter((x): x is string => Boolean(x))
+    )
+  );
+
+  const ticketUsers = userIds.length
+    ? await User.find({ _id: { $in: userIds }, tenantId: guard.user.tenantId })
+        .select("_id name email hierarchyLevel roleTitle department")
+        .lean()
+    : [];
+  const userMap = new Map(ticketUsers.map((u) => [String(u._id), u]));
+
+  const enrichedTickets = tickets.map((t) => {
+    const c = commentMap.get(String(t._id));
+    const creator = t.createdById ? userMap.get(String(t.createdById)) : null;
+    const assignee = t.assignedToId ? userMap.get(String(t.assignedToId)) : null;
+    return {
+      ...t,
+      replyCount: c?.replyCount ?? 0,
+      latestReply: c
+        ? { body: c.latestBody, authorName: c.latestAuthor, createdAt: c.latestAt }
+        : null,
+      createdByInfo: creator
+        ? {
+            name: creator.name,
+            email: creator.email,
+            hierarchyLevel: creator.hierarchyLevel,
+            roleTitle: creator.roleTitle,
+            department: creator.department,
+          }
+        : {
+            name: t.createdByName || "System",
+            email: "",
+            hierarchyLevel: null,
+            roleTitle: "",
+            department: t.department || "",
+          },
+      assignedToInfo: assignee
+        ? {
+            name: assignee.name,
+            email: assignee.email,
+            hierarchyLevel: assignee.hierarchyLevel,
+            roleTitle: assignee.roleTitle,
+            department: assignee.department,
+          }
+        : null,
+    };
+  });
+
+  const statusCounts: Record<string, number> = {
+    ALL: 0,
+    OPEN: 0,
+    REPLIED: 0,
+    ON_HOLD: 0,
+    RESOLVED: 0,
+    OVERDUE: 0,
+  };
+  for (const row of allMatchingStatuses) {
+    const key = String(row.status || "");
+    statusCounts[key] = (statusCounts[key] || 0) + 1;
+    statusCounts.ALL += 1;
+  }
+
+  return NextResponse.json({
+    data: enrichedTickets,
+    statusCounts,
+    config,
+    savedReplies,
+    agents,
+    categories,
+    canAssign: canUserAssignTickets(guard.user),
+    actorLevel: guard.user.hierarchyLevel,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -122,6 +284,34 @@ export async function POST(req: NextRequest) {
   const Comment = getHelpdeskCommentModel(conn);
 
   const data = parsed.data;
+  const User = getUserModel(conn);
+
+  let resolvedAssigneeId: string | null = data.assignedToId || null;
+  let resolvedAssigneeName = data.assignedToName || "Unassigned";
+  let resolvedDepartment = guard.user.department || "SUPPORT";
+
+  if (resolvedAssigneeId) {
+    const targetUser = await User.findOne({
+      _id: resolvedAssigneeId,
+      tenantId: guard.user.tenantId,
+      isActive: { $ne: false },
+    })
+      .select("_id name hierarchyLevel department")
+      .lean();
+    if (!targetUser) {
+      return NextResponse.json({ error: "Selected assignee not found" }, { status: 404 });
+    }
+    const check = canAssignTicketTo(guard.user, {
+      hierarchyLevel: targetUser.hierarchyLevel ?? 7,
+      department: targetUser.department ?? "",
+    });
+    if (!check.allowed) {
+      return NextResponse.json({ error: check.reason || "Assignment forbidden" }, { status: 403 });
+    }
+    resolvedAssigneeName = targetUser.name;
+    resolvedDepartment = targetUser.department || resolvedDepartment;
+  }
+
   const ticketNumber = await generateNextTicketNumber(conn, guard.user.tenantId);
 
   const auto = await applyAssignmentRules(conn, guard.user.tenantId, {
@@ -134,6 +324,49 @@ export async function POST(req: NextRequest) {
 
   const effectivePriority = (auto.priorityOverride as typeof data.priority) || data.priority;
   const sla = await resolveSlaForTicket(conn, guard.user.tenantId, effectivePriority, data.category);
+
+  // Client Resolution, Deduplication & Auto-Creation in HelpdeskCustomer
+  const Customer = getHelpdeskCustomerModel(conn);
+  let resolvedCustomerId: string | null = data.customerId || null;
+  let customerDoc = resolvedCustomerId
+    ? await Customer.findOne({ _id: resolvedCustomerId, tenantId: guard.user.tenantId })
+    : null;
+
+  if (!customerDoc && (data.customerEmail.trim() || data.customerPhone.trim())) {
+    const dedupOr: Record<string, unknown>[] = [];
+    if (data.customerPhone.trim()) dedupOr.push({ phone: data.customerPhone.trim() });
+    if (data.customerEmail.trim()) dedupOr.push({ email: data.customerEmail.trim() });
+    customerDoc = await Customer.findOne({ tenantId: guard.user.tenantId, $or: dedupOr });
+  }
+
+  if (customerDoc) {
+    resolvedCustomerId = String(customerDoc._id);
+    const diff: Record<string, unknown> = {};
+    if (data.customerName.trim() && data.customerName.trim() !== customerDoc.name) {
+      diff.name = data.customerName.trim();
+    }
+    if (data.customerPhone.trim() && data.customerPhone.trim() !== customerDoc.phone) {
+      diff.phone = data.customerPhone.trim();
+    }
+    if (data.customerEmail.trim() && data.customerEmail.trim() !== customerDoc.email) {
+      diff.email = data.customerEmail.trim();
+    }
+    if (Object.keys(diff).length > 0) {
+      await Customer.updateOne({ _id: customerDoc._id }, { $set: diff });
+    }
+  } else if (data.customerName.trim()) {
+    const createdCustomer = await Customer.create({
+      tenantId: guard.user.tenantId,
+      name: data.customerName.trim(),
+      email: data.customerEmail.trim(),
+      phone: data.customerPhone.trim(),
+      company: "",
+      erpNextId: "",
+      syncStatus: "LOCAL",
+      notes: "Auto-created from Ticket Management",
+    });
+    resolvedCustomerId = String(createdCustomer._id);
+  }
 
   const mergedTags = Array.from(new Set([...(data.tags || []), ...auto.addedTags]));
 
@@ -148,12 +381,13 @@ export async function POST(req: NextRequest) {
     category: data.category,
     subCategory: data.subCategory,
     tags: mergedTags,
+    customerId: resolvedCustomerId,
     customerName: data.customerName,
     customerEmail: data.customerEmail,
     customerPhone: data.customerPhone,
     assignedTeam: data.assignedTeam || auto.assignedTeam,
-    assignedToId: data.assignedToId || auto.assignedToId || null,
-    assignedToName: data.assignedToName || auto.assignedToName,
+    assignedToId: resolvedAssigneeId || auto.assignedToId || null,
+    assignedToName: resolvedAssigneeId ? resolvedAssigneeName : auto.assignedToName,
     slaPolicyId: sla.slaPolicyId,
     slaPolicyName: sla.slaPolicyName,
     firstResponseDueAt: sla.firstResponseDueAt,
@@ -162,7 +396,17 @@ export async function POST(req: NextRequest) {
     supportEmailAddress: data.supportEmailAddress,
     createdById: guard.user.id,
     createdByName: guard.user.name,
-    department: guard.user.department || "SUPPORT",
+    department: resolvedDepartment,
+    statusHistory: [
+      {
+        fromStatus: "",
+        toStatus: "OPEN",
+        changedAt: new Date(),
+        changedById: guard.user.id,
+        changedByName: guard.user.name,
+        durationFromPrevMs: 0,
+      },
+    ],
   });
 
   if (data.description) {
@@ -199,6 +443,7 @@ export async function PATCH(req: NextRequest) {
 
   const now = new Date();
   const updates: Record<string, unknown> = {};
+  let pushStatusHistory: Record<string, unknown> | null = null;
 
   if (parsed.data.status) {
     if (existing.status === "ON_HOLD" && parsed.data.status !== "ON_HOLD" && existing.onHoldStartedAt) {
@@ -215,13 +460,70 @@ export async function PATCH(req: NextRequest) {
     if (parsed.data.status === "REPLIED" && !existing.firstRespondedAt) {
       updates.firstRespondedAt = now;
     }
+    if (parsed.data.status !== existing.status) {
+      const lastEntry = existing.statusHistory?.length
+        ? existing.statusHistory[existing.statusHistory.length - 1]
+        : null;
+      const prevTime = lastEntry?.changedAt ? new Date(lastEntry.changedAt) : new Date(existing.createdAt);
+      const durationFromPrevMs = Math.max(0, now.getTime() - prevTime.getTime());
+      pushStatusHistory = {
+        fromStatus: existing.status,
+        toStatus: parsed.data.status,
+        changedAt: now,
+        changedById: guard.user.id,
+        changedByName: guard.user.name,
+        durationFromPrevMs,
+      };
+    }
     updates.status = parsed.data.status;
   }
 
+  if (parsed.data.subject !== undefined) updates.subject = parsed.data.subject;
+  if (parsed.data.description !== undefined) updates.description = parsed.data.description;
+  if (parsed.data.category !== undefined) updates.category = parsed.data.category;
+  if (parsed.data.customerName !== undefined) updates.customerName = parsed.data.customerName;
+  if (parsed.data.customerEmail !== undefined) updates.customerEmail = parsed.data.customerEmail;
+  if (parsed.data.customerPhone !== undefined) updates.customerPhone = parsed.data.customerPhone;
   if (parsed.data.priority) updates.priority = parsed.data.priority;
   if (parsed.data.assignedTeam !== undefined) updates.assignedTeam = parsed.data.assignedTeam;
-  if (parsed.data.assignedToId !== undefined) updates.assignedToId = parsed.data.assignedToId || null;
-  if (parsed.data.assignedToName !== undefined) updates.assignedToName = parsed.data.assignedToName;
+
+  let assignmentLogBody: string | null = null;
+  if (parsed.data.assignedToId !== undefined) {
+    if (parsed.data.assignedToId) {
+      const User = getUserModel(conn);
+      const targetUser = await User.findOne({
+        _id: parsed.data.assignedToId,
+        tenantId: guard.user.tenantId,
+        isActive: { $ne: false },
+      })
+        .select("_id name hierarchyLevel department")
+        .lean();
+      if (!targetUser) {
+        return NextResponse.json({ error: "Selected assignee not found" }, { status: 404 });
+      }
+      const check = canAssignTicketTo(guard.user, {
+        hierarchyLevel: targetUser.hierarchyLevel ?? 7,
+        department: targetUser.department ?? "",
+      });
+      if (!check.allowed) {
+        return NextResponse.json({ error: check.reason || "Assignment forbidden" }, { status: 403 });
+      }
+      updates.assignedToId = targetUser._id;
+      updates.assignedToName = targetUser.name;
+      updates.department = targetUser.department || existing.department;
+      if (String(existing.assignedToId || "") !== String(targetUser._id)) {
+        assignmentLogBody = `Assigned to ${targetUser.name} (L${targetUser.hierarchyLevel} · ${targetUser.department}) by ${guard.user.name} (L${guard.user.hierarchyLevel}).`;
+      }
+    } else {
+      if (!canUserAssignTickets(guard.user)) {
+        return NextResponse.json({ error: "L7/L8 roles cannot unassign tickets." }, { status: 403 });
+      }
+      updates.assignedToId = null;
+      updates.assignedToName = "Unassigned";
+    }
+  } else if (parsed.data.assignedToName !== undefined) {
+    updates.assignedToName = parsed.data.assignedToName;
+  }
   if (parsed.data.tags !== undefined) updates.tags = parsed.data.tags;
   if (parsed.data.customFields !== undefined) updates.customFields = parsed.data.customFields;
   if (parsed.data.feedbackRating !== undefined) {
@@ -230,11 +532,31 @@ export async function PATCH(req: NextRequest) {
     updates.feedbackSubmittedAt = now;
   }
 
+  const updateOp: Record<string, unknown> = { $set: updates };
+  if (pushStatusHistory) {
+    updateOp.$push = { statusHistory: pushStatusHistory };
+  }
+
   const updated = await Ticket.findOneAndUpdate(
     { _id: parsed.data.id, tenantId: guard.user.tenantId },
-    { $set: updates },
+    updateOp,
     { returnDocument: "after" }
   ).lean();
+
+  if (assignmentLogBody && updated) {
+    const Comment = getHelpdeskCommentModel(conn);
+    await Comment.create({
+      tenantId: guard.user.tenantId,
+      ticketId: updated._id,
+      authorId: guard.user.id,
+      authorName: guard.user.name,
+      authorType: "SYSTEM",
+      isInternal: true,
+      body: assignmentLogBody,
+      mentions: [],
+      reactions: [],
+    });
+  }
 
   return NextResponse.json({ data: updated });
 }

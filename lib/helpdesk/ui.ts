@@ -1,3 +1,25 @@
+export function toTicketSlug(subject: string): string {
+  return subject
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function formatWorkingDuration(ms: number): string {
+  if (!ms || ms < 0) return "0m";
+  const totalMins = Math.floor(ms / 60_000);
+  if (totalMins < 1) return "< 1m";
+  const days = Math.floor(totalMins / (60 * 24));
+  const hrs = Math.floor((totalMins % (60 * 24)) / 60);
+  const mins = totalMins % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hrs > 0) parts.push(`${hrs}h`);
+  if (mins > 0 || parts.length === 0) parts.push(`${mins}m`);
+  return parts.join(" ");
+}
+
 export function formatSlaCountdown(dueAt?: string | Date | null, prefix = "Due in"): { text: string; overdue: boolean; urgent: boolean } {
   if (!dueAt) return { text: "No SLA", overdue: false, urgent: false };
   const diffMs = new Date(dueAt).getTime() - Date.now();

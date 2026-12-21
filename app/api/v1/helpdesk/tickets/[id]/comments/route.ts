@@ -76,11 +76,30 @@ export async function POST(
 
   // Update ticket firstRespondedAt & status on public agent reply
   if (!parsed.data.isInternal && parsed.data.authorType === "AGENT") {
+    const now = new Date();
     const updateFields: Record<string, unknown> = {};
-    if (!ticket.firstRespondedAt) updateFields.firstRespondedAt = new Date();
-    if (ticket.status === "OPEN" || ticket.status === "OVERDUE") updateFields.status = "REPLIED";
+    if (!ticket.firstRespondedAt) updateFields.firstRespondedAt = now;
+    const updateOp: Record<string, unknown> = {};
+    if (ticket.status === "OPEN" || ticket.status === "OVERDUE") {
+      updateFields.status = "REPLIED";
+      const lastEntry = ticket.statusHistory?.length
+        ? ticket.statusHistory[ticket.statusHistory.length - 1]
+        : null;
+      const prevTime = lastEntry?.changedAt ? new Date(lastEntry.changedAt) : new Date(ticket.createdAt);
+      updateOp.$push = {
+        statusHistory: {
+          fromStatus: ticket.status,
+          toStatus: "REPLIED",
+          changedAt: now,
+          changedById: guard.user.id,
+          changedByName: guard.user.name,
+          durationFromPrevMs: Math.max(0, now.getTime() - prevTime.getTime()),
+        },
+      };
+    }
     if (Object.keys(updateFields).length > 0) {
-      await Ticket.updateOne({ _id: id }, { $set: updateFields });
+      updateOp.$set = updateFields;
+      await Ticket.updateOne({ _id: id }, updateOp);
     }
   }
 
