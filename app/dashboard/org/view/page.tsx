@@ -1,12 +1,13 @@
 "use client";
 
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
+  Briefcase,
   Building2,
   ChevronDown,
   ChevronUp,
@@ -27,8 +28,28 @@ interface OrgTreeUser {
   roleTitle: string;
   tier: string;
   hierarchyLevel: number;
+  orgUnitName?: string;
   isActive: boolean;
   children: OrgTreeUser[];
+}
+
+interface OrgTreeDepartment {
+  _id: string;
+  name: string;
+  companyId?: string | null;
+  companyName?: string;
+  heads: OrgTreeUser[];
+}
+
+interface OrgTreeCompany {
+  _id: string;
+  name: string;
+  code: string;
+  isActive: boolean;
+  primaryCeo: OrgTreeUser | null;
+  csuiteUsers: OrgTreeUser[];
+  departments: OrgTreeDepartment[];
+  employeeCount: number;
 }
 
 interface OrgTreeResponse {
@@ -36,11 +57,8 @@ interface OrgTreeResponse {
   directors: OrgTreeUser[];
   ceos: OrgTreeUser[];
   csuiteUsers: OrgTreeUser[];
-  departments: {
-    _id: string;
-    name: string;
-    heads: OrgTreeUser[];
-  }[];
+  companies?: OrgTreeCompany[];
+  departments: OrgTreeDepartment[];
 }
 
 const DEPT_PALETTES = [
@@ -105,6 +123,131 @@ function getChildLevelLabel(parentLevel: number): string {
   if (parentLevel === 5) return "Level 6 · Team Lead";
   if (parentLevel === 6) return "Level 7 · Staff";
   return `Level ${parentLevel + 1}`;
+}
+
+/**
+ * Lays items out side by side under a shared parent. With more than one item
+ * it draws a horizontal bar across the row tops with a stem into each item,
+ * and with `joinBelow` a matching bar under the row so the next level hangs
+ * from a single point.
+ */
+function BranchRow<T>({
+  items,
+  getKey,
+  renderItem,
+  itemClassName = "px-3",
+  joinBelow = false,
+}: {
+  items: T[];
+  getKey: (item: T) => string;
+  renderItem: (item: T, index: number) => React.ReactNode;
+  itemClassName?: string;
+  joinBelow?: boolean;
+}) {
+  if (items.length === 0) return null;
+  const isOnly = items.length === 1;
+
+  return (
+    <div className="flex items-stretch justify-center">
+      {items.map((item, idx) => {
+        const barPosition =
+          idx === 0
+            ? "left-1/2 right-0"
+            : idx === items.length - 1
+              ? "left-0 right-1/2"
+              : "left-0 right-0";
+        return (
+          <div
+            key={getKey(item)}
+            className={`relative flex flex-col items-center ${itemClassName}`}
+          >
+            {!isOnly && (
+              <>
+                <div
+                  className={`absolute top-0 h-[2px] bg-slate-200 ${barPosition}`}
+                />
+                <div className="w-[2px] h-4 shrink-0 bg-slate-200" />
+              </>
+            )}
+            {renderItem(item, idx)}
+            {joinBelow && !isOnly && (
+              <>
+                {/* Grows so cards of different heights still meet the bar. */}
+                <div className="w-[2px] flex-1 min-h-4 bg-slate-200" />
+                <div
+                  className={`absolute bottom-0 h-[2px] bg-slate-200 ${barPosition}`}
+                />
+              </>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+type ExecLevel = {
+  key: string;
+  label: string;
+  users: OrgTreeUser[];
+  badge: string;
+  badgeClass: string;
+  accentClass: string;
+  avatarBgClass: string;
+};
+
+/** Card for the leadership levels (Director, CEO, C-Suite). */
+function ExecCard({
+  user,
+  level,
+  index,
+}: {
+  user: OrgTreeUser;
+  level: ExecLevel;
+  index: number;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -12, scale: 0.95 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: 0.28, delay: Math.min(index * 0.05, 0.25) }}
+      whileHover={{
+        y: -4,
+        boxShadow: "0 18px 34px -12px rgba(15, 23, 42, 0.16)",
+      }}
+      className="relative mt-6 w-56 rounded-2xl bg-white shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] border border-slate-100 pt-8 pb-4 px-4 text-center"
+    >
+      <div
+        className={`absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl ${level.accentClass}`}
+      />
+      <div
+        className={`absolute -top-6 left-1/2 -translate-x-1/2 h-12 w-12 rounded-full border-2 border-white shadow-md overflow-hidden ${level.avatarBgClass}`}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={getDicebearUrl(user.email || user.name)}
+          alt={user.name}
+          className="h-full w-full object-cover"
+        />
+      </div>
+      <span
+        className={`absolute top-3 left-3 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${level.badgeClass}`}
+      >
+        {level.badge}
+      </span>
+      <span
+        title={user.isActive ? "ACTIVE" : "SUSPENDED"}
+        className={`absolute top-3.5 right-3 h-2 w-2 rounded-full ${
+          user.isActive ? "bg-emerald-500" : "bg-rose-400"
+        }`}
+      />
+      <p className="text-sm font-bold text-slate-900 truncate">{user.name}</p>
+      <p className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
+        {user.roleTitle}
+      </p>
+      <p className="text-[10px] text-slate-400 truncate mt-0.5">{user.email}</p>
+    </motion.div>
+  );
 }
 
 function OrgPersonNode({
@@ -200,38 +343,18 @@ function OrgPersonNode({
             <LevelConnector label={getChildLevelLabel(node.hierarchyLevel)} />
 
             {/* Children Row with Horizontal Connector Bar */}
-            <div className="relative flex items-start justify-center gap-6">
-              {node.children.map((child, idx) => {
-                const isFirst = idx === 0;
-                const isLast = idx === node.children.length - 1;
-                const isOnly = node.children.length === 1;
-                return (
-                  <div
-                    key={child._id}
-                    className="relative flex flex-col items-center"
-                  >
-                    {!isOnly && (
-                      <div
-                        className={`absolute top-0 h-[2px] bg-slate-200 ${
-                          isFirst
-                            ? "left-1/2 right-0"
-                            : isLast
-                              ? "left-0 right-1/2"
-                              : "left-0 right-0"
-                        }`}
-                      />
-                    )}
-                    <div className="w-[2px] h-5 bg-slate-200" />
-                    <OrgPersonNode
-                      node={child}
-                      topBarClass={topBarClass}
-                      avatarBgClass={avatarBgClass}
-                      index={idx}
-                    />
-                  </div>
-                );
-              })}
-            </div>
+            <BranchRow
+              items={node.children}
+              getKey={(child) => child._id}
+              renderItem={(child, idx) => (
+                <OrgPersonNode
+                  node={child}
+                  topBarClass={topBarClass}
+                  avatarBgClass={avatarBgClass}
+                  index={idx}
+                />
+              )}
+            />
           </motion.div>
         )}
       </AnimatePresence>
@@ -239,10 +362,351 @@ function OrgPersonNode({
   );
 }
 
+function DepartmentTreeRow({
+  departments,
+  paletteOffset = 0,
+}: {
+  departments: OrgTreeDepartment[];
+  paletteOffset?: number;
+}) {
+  return (
+    <BranchRow
+      items={departments}
+      getKey={(dept) => dept._id}
+      itemClassName="px-5"
+      renderItem={(dept, deptIdx) => {
+        const palette = DEPT_PALETTES[(deptIdx + paletteOffset) % DEPT_PALETTES.length];
+        const deptCount = countDepartmentMembers(dept.heads);
+        return (
+          <>
+            <motion.div
+              initial={{ opacity: 0, scale: 0.9 }}
+              animate={{ opacity: 1, scale: 1 }}
+              transition={{ duration: 0.25, delay: deptIdx * 0.06 }}
+              whileHover={{ scale: 1.04 }}
+              className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold shadow-sm ${palette.pillBg}`}
+            >
+              <span>{dept.name}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${palette.pillCount}`}
+              >
+                {deptCount}
+              </span>
+            </motion.div>
+
+            {dept.heads.length > 0 ? (
+              <div className="flex flex-col items-center">
+                <LevelConnector label="Level 4 · Department Head" />
+                <BranchRow
+                  items={dept.heads}
+                  getKey={(head) => head._id}
+                  renderItem={(head, hIdx) => (
+                    <OrgPersonNode
+                      node={head}
+                      topBarClass={palette.topBar}
+                      avatarBgClass={palette.avatarBg}
+                      index={hIdx}
+                    />
+                  )}
+                />
+              </div>
+            ) : (
+              <div className="flex flex-col items-center">
+                <div className="w-[2px] h-5 bg-slate-200" />
+                <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-2.5 text-[11px] text-slate-400">
+                  No Dept Head (L4) yet
+                </div>
+              </div>
+            )}
+          </>
+        );
+      }}
+    />
+  );
+}
+
+function CompanyBranch({
+  company,
+  index,
+}: {
+  company: OrgTreeCompany;
+  index: number;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  const hasContent =
+    Boolean(company.primaryCeo) ||
+    company.csuiteUsers.length > 0 ||
+    company.departments.length > 0;
+
+  return (
+    <div className="flex flex-col items-center">
+      {/* Company Card */}
+      <motion.div
+        initial={{ opacity: 0, y: -10, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.25, delay: index * 0.05 }}
+        className={`relative mt-6 w-60 rounded-2xl border px-4 pt-7 pb-3.5 text-center shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] ${
+          company.isActive
+            ? "bg-white border-blue-200/80"
+            : "bg-slate-50/80 border-dashed border-slate-300 opacity-75"
+        }`}
+      >
+        <div className="absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl bg-blue-600" />
+        <div className="absolute -top-5 left-1/2 -translate-x-1/2 h-10 w-10 rounded-full border-2 border-white shadow-md bg-blue-600 text-white flex items-center justify-center">
+          <Briefcase className="h-4 w-4" />
+        </div>
+
+        {/* Expand / Collapse toggle */}
+        <button
+          type="button"
+          onClick={() => setExpanded((p) => !p)}
+          title={expanded ? "Collapse company" : "Expand company"}
+          className="absolute top-3 left-2.5 inline-flex items-center gap-0.5 rounded-md bg-blue-50 hover:bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-700 transition-colors"
+        >
+          <span>{company.employeeCount}</span>
+          {expanded ? (
+            <ChevronUp className="h-2.5 w-2.5" />
+          ) : (
+            <ChevronDown className="h-2.5 w-2.5" />
+          )}
+        </button>
+
+        {/* Active Status Dot */}
+        <span
+          title={company.isActive ? "ACTIVE" : "INACTIVE"}
+          className={`absolute top-3.5 right-3 h-2 w-2 rounded-full ${
+            company.isActive ? "bg-emerald-500" : "bg-rose-400"
+          }`}
+        />
+
+        <p className="text-sm font-bold text-slate-900 truncate">{company.name}</p>
+        <div className="flex items-center justify-center gap-1.5 mt-1">
+          {company.code && (
+            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-mono font-bold text-slate-600">
+              {company.code}
+            </span>
+          )}
+          <span className="text-[10px] text-slate-500">
+            {company.departments.length}{" "}
+            {company.departments.length === 1 ? "dept" : "depts"}
+          </span>
+        </div>
+      </motion.div>
+
+      <AnimatePresence initial={false}>
+        {expanded && hasContent && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: "auto" }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.22 }}
+            className="flex flex-col items-center overflow-visible rounded-2xl border border-dashed border-slate-200/80 bg-white/40 px-4 pb-5 mt-2"
+          >
+            {/* Primary CEO (L2) */}
+            <LevelConnector label="Level 2 · Primary CEO" />
+            {company.primaryCeo ? (
+              <ExecCard
+                user={company.primaryCeo}
+                level={{
+                  key: `ceo-${company._id}`,
+                  label: "Level 2 · Primary CEO",
+                  users: [company.primaryCeo],
+                  badge: "L2",
+                  badgeClass: "bg-blue-50 text-blue-700",
+                  accentClass: "bg-blue-600",
+                  avatarBgClass: "bg-blue-50",
+                }}
+                index={0}
+              />
+            ) : (
+              <div className="rounded-xl border border-dashed border-slate-300 bg-white/80 px-4 py-2.5 text-[11px] text-slate-400">
+                No Primary CEO (L2) assigned
+              </div>
+            )}
+
+            {/* C-Suite Executives (L3) */}
+            {company.csuiteUsers.length > 0 && (
+              <>
+                <LevelConnector label="Level 3 · C-Suite" />
+                <BranchRow
+                  items={company.csuiteUsers}
+                  getKey={(u) => u._id}
+                  itemClassName="px-3"
+                  joinBelow={company.departments.length > 0}
+                  renderItem={(user, idx) => (
+                    <ExecCard
+                      user={user}
+                      level={{
+                        key: `csuite-${company._id}`,
+                        label: "Level 3 · C-Suite",
+                        users: company.csuiteUsers,
+                        badge: "L3",
+                        badgeClass: "bg-slate-100 text-slate-700",
+                        accentClass: "bg-slate-700",
+                        avatarBgClass: "bg-slate-100",
+                      }}
+                      index={idx}
+                    />
+                  )}
+                />
+              </>
+            )}
+
+            {/* Company Departments -> L4-L7 */}
+            {company.departments.length > 0 && (
+              <>
+                <LevelConnector label="Departments" />
+                <DepartmentTreeRow
+                  departments={company.departments}
+                  paletteOffset={index}
+                />
+              </>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+const MIN_ZOOM = 0.3;
+const MAX_ZOOM = 2;
+/** Dot spacing at 100% zoom, in px. */
+const GRID_SIZE = 24;
+/** Shared by the content transform and the dot grid so they move in lockstep. */
+const VIEW_TRANSITION = "150ms cubic-bezier(0.4, 0, 0.2, 1)";
+
+type View = { x: number; y: number; zoom: number };
+
+const clampZoom = (z: number) =>
+  Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, +z.toFixed(2)));
+
+/**
+ * Zooms to `nextZoom` keeping the point `p` (in the content layer's
+ * untransformed coordinates) fixed on screen.
+ */
+function zoomAround(
+  view: View,
+  nextZoom: number,
+  p: { x: number; y: number },
+): View {
+  const zoom = clampZoom(nextZoom);
+  const k = zoom / view.zoom;
+  return {
+    zoom,
+    x: p.x - (p.x - view.x) * k,
+    y: p.y - (p.y - view.y) * k,
+  };
+}
+
 function OrgTreeContent() {
   const searchParams = useSearchParams();
   const orgName = (searchParams.get("name") ?? "").trim();
-  const [zoom, setZoom] = useState(1);
+  // One state for pan + zoom so zoom-around-a-point updates both atomically.
+  const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
+  const { x: panX, y: panY, zoom } = view;
+  const [isDragging, setIsDragging] = useState(false);
+  // Continuous input (wheel/pinch) is applied without easing to avoid lag.
+  const [isWheeling, setIsWheeling] = useState(false);
+  const wheelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragStartRef = useRef<{
+    x: number;
+    y: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
+  const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+
+  /** Converts a client point to the content layer's untransformed coordinates. */
+  const toContentPoint = (clientX: number, clientY: number) => {
+    const content = contentRef.current;
+    if (!canvasEl || !content) return { x: 0, y: 0 };
+    const rect = canvasEl.getBoundingClientRect();
+    return {
+      x: clientX - rect.left - canvasEl.clientLeft - content.offsetLeft,
+      y: clientY - rect.top - canvasEl.clientTop - content.offsetTop,
+    };
+  };
+
+  /** Button zoom: anchor on the visible canvas center. */
+  const zoomBy = (delta: number) => {
+    if (!canvasEl) return;
+    const rect = canvasEl.getBoundingClientRect();
+    const center = toContentPoint(
+      rect.left + rect.width / 2,
+      rect.top + rect.height / 2,
+    );
+    setView((v) => zoomAround(v, v.zoom + delta, center));
+  };
+
+  useEffect(() => {
+    if (!canvasEl) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      // Zoom only with Cmd (Mac), Ctrl (Windows/Linux), or trackpad pinch (browsers set ctrlKey: true)
+      if (!e.ctrlKey && !e.metaKey) return;
+
+      e.preventDefault();
+      const content = contentRef.current;
+      if (!content) return;
+      const rect = canvasEl.getBoundingClientRect();
+      const point = {
+        x: e.clientX - rect.left - canvasEl.clientLeft - content.offsetLeft,
+        y: e.clientY - rect.top - canvasEl.clientTop - content.offsetTop,
+      };
+      // Multiplicative steps feel even at every zoom level; small deltas come from trackpads.
+      const factor =
+        Math.abs(e.deltaY) < 40
+          ? Math.exp(-e.deltaY * 0.01)
+          : e.deltaY > 0
+            ? 0.9
+            : 1.1;
+      setView((v) => zoomAround(v, v.zoom * factor, point));
+
+      setIsWheeling(true);
+      if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current);
+      wheelTimerRef.current = setTimeout(() => setIsWheeling(false), 150);
+    };
+
+    canvasEl.addEventListener("wheel", handleWheel, { passive: false });
+    return () => {
+      canvasEl.removeEventListener("wheel", handleWheel);
+      if (wheelTimerRef.current) clearTimeout(wheelTimerRef.current);
+    };
+  }, [canvasEl]);
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement;
+    if (target.closest("button, a, input, select, textarea")) return;
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setIsDragging(true);
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      panX,
+      panY,
+    };
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    const dx = e.clientX - dragStartRef.current.x;
+    const dy = e.clientY - dragStartRef.current.y;
+    const start = dragStartRef.current;
+    setView((v) => ({ ...v, x: start.panX + dx, y: start.panY + dy }));
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    dragStartRef.current = null;
+    setIsDragging(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
 
   const { data, isLoading, error } = useQuery({
     queryKey: ["org-tree-page", orgName],
@@ -263,12 +727,60 @@ function OrgTreeContent() {
     if (!tree) return 0;
     const deptSum = tree.departments.reduce(
       (acc, d) => acc + countDepartmentMembers(d.heads),
-      0
+      0,
     );
-    return tree.csuiteUsers.length + deptSum;
+    const companySum = (tree.companies ?? []).reduce(
+      (acc, c) => acc + c.employeeCount,
+      0,
+    );
+    return (
+      tree.directors.length +
+      tree.ceos.length +
+      tree.csuiteUsers.length +
+      companySum +
+      deptSum
+    );
   }, [tree]);
 
-  const primaryRoot = tree?.csuiteUsers[0] ?? null;
+  // Leadership levels top-down; empty levels are skipped so lines stay continuous.
+  const execLevels = useMemo<ExecLevel[]>(() => {
+    if (!tree) return [];
+    const levels: ExecLevel[] = [
+      {
+        key: "directors",
+        label: "Level 1 · Director",
+        users: tree.directors,
+        badge: "L1",
+        badgeClass: "bg-slate-900 text-white",
+        accentClass: "bg-slate-900",
+        avatarBgClass: "bg-slate-100",
+      },
+      {
+        key: "ceos",
+        label: "Level 2 · CEO",
+        users: tree.ceos,
+        badge: "L2",
+        badgeClass: "bg-blue-50 text-blue-700",
+        accentClass: "bg-blue-600",
+        avatarBgClass: "bg-blue-50",
+      },
+      {
+        key: "csuite",
+        label: "Level 3 · C-Suite",
+        users: tree.csuiteUsers,
+        badge: "L3",
+        badgeClass: "bg-slate-100 text-slate-700",
+        accentClass: "bg-slate-700",
+        avatarBgClass: "bg-slate-100",
+      },
+    ];
+    return levels.filter((l) => l.users.length > 0);
+  }, [tree]);
+
+  // Animate only discrete changes (buttons/reset); follow drags and wheel 1:1.
+  const animate = !isDragging && !isWheeling;
+  // Dots shrink a little when zoomed out and grow a little when zoomed in.
+  const dotRadius = +(1.2 * Math.min(1.4, Math.max(0.75, zoom))).toFixed(2);
 
   return (
     <div className="space-y-4">
@@ -305,7 +817,8 @@ function OrgTreeContent() {
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            onClick={() => setZoom((z) => Math.max(0.65, +(z - 0.1).toFixed(2)))}
+            onClick={() => zoomBy(-0.1)}
+            disabled={zoom <= MIN_ZOOM}
             aria-label="Zoom out"
           >
             <ZoomOut className="h-3.5 w-3.5" />
@@ -318,7 +831,8 @@ function OrgTreeContent() {
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            onClick={() => setZoom((z) => Math.min(1.3, +(z + 0.1).toFixed(2)))}
+            onClick={() => zoomBy(0.1)}
+            disabled={zoom >= MAX_ZOOM}
             aria-label="Zoom in"
           >
             <ZoomIn className="h-3.5 w-3.5" />
@@ -328,7 +842,7 @@ function OrgTreeContent() {
             variant="ghost"
             size="icon"
             className="h-7 w-7"
-            onClick={() => setZoom(1)}
+            onClick={() => setView({ x: 0, y: 0, zoom: 1 })}
             aria-label="Reset zoom"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -353,272 +867,119 @@ function OrgTreeContent() {
           Unable to load organization chart.
         </div>
       ) : (
-        <div className="rounded-2xl border border-slate-200/80 bg-[#f8fafc] min-h-[70vh] overflow-x-auto p-8 sm:p-10">
+        <div
+          ref={setCanvasEl}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          style={{
+            // The grid shares the content's transform: spacing scales with zoom and
+            // a dot sits on the content origin (pan). The content layer starts at
+            // the canvas's top-left (padding lives inside it), so dots stay locked
+            // to the cards at every zoom level.
+            backgroundImage: `radial-gradient(circle, #cbd5e1 ${dotRadius}px, transparent ${dotRadius}px)`,
+            backgroundSize: `${GRID_SIZE * zoom}px ${GRID_SIZE * zoom}px`,
+            backgroundPosition: `${panX - (GRID_SIZE * zoom) / 2}px ${panY - (GRID_SIZE * zoom) / 2}px`,
+            transition: animate
+              ? `background-size ${VIEW_TRANSITION}, background-position ${VIEW_TRANSITION}`
+              : "none",
+          }}
+          className={`relative rounded-2xl border border-slate-200/80 bg-[#f8fafc] h-[calc(100vh-150px)] min-h-[720px] overflow-hidden select-none ${
+            isDragging ? "cursor-grabbing" : "cursor-grab"
+          }`}
+        >
+          <div className="pointer-events-none fixed sm:absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 whitespace-nowrap rounded-full border border-slate-200/90 bg-white/90 px-3 py-1.5 text-[11px] font-medium text-slate-500 shadow-2xs backdrop-blur-xs">
+            <span>
+              <strong className="font-semibold text-slate-700">Drag</strong> to
+              pan
+            </span>
+            <span className="text-slate-300">·</span>
+            <span>
+              <strong className="font-semibold text-slate-700">
+                Cmd/Ctrl + Scroll
+              </strong>{" "}
+              or <strong className="font-semibold text-slate-700">Pinch</strong>{" "}
+              to zoom
+            </span>
+          </div>
           <div
+            ref={contentRef}
             style={{
-              transform: `scale(${zoom})`,
-              transformOrigin: "top center",
+              transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
+              transformOrigin: "0 0",
+              transition: animate ? `transform ${VIEW_TRANSITION}` : "none",
             }}
-            className="inline-flex min-w-full flex-col items-center transition-transform duration-200"
+            className="inline-flex min-w-full flex-col items-center p-8 sm:p-10 will-change-transform"
           >
-            {/* Level 1: Director */}
-            {tree.directors.length > 0 && (
-              <>
-                <span className="mb-1 rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-600 shadow-2xs">
-                  Level 1 · Director
-                </span>
-                <div className="flex flex-wrap items-start justify-center gap-6">
-                  {tree.directors.map((dir, idx) => (
-                    <motion.div
-                      key={dir._id}
-                      initial={{ opacity: 0, y: -12, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.28, delay: idx * 0.05 }}
-                      whileHover={{
-                        y: -4,
-                        boxShadow: "0 18px 34px -12px rgba(15, 23, 42, 0.16)",
-                      }}
-                      className="relative mt-6 w-56 rounded-2xl bg-white shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] border border-slate-100 pt-8 pb-4 px-4 text-center"
-                    >
-                      <div className="absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl bg-slate-900" />
-                      <div className="absolute -top-6 left-1/2 -translate-x-1/2 h-12 w-12 rounded-full border-2 border-white shadow-md overflow-hidden bg-slate-100">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={getDicebearUrl(dir.email || dir.name)}
-                          alt={dir.name}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
-                      <span className="absolute top-3 left-3 rounded-md bg-slate-900 text-white px-1.5 py-0.5 text-[10px] font-bold">
-                        L1
-                      </span>
-                      <p className="text-sm font-bold text-slate-900 truncate">
-                        {dir.name}
-                      </p>
-                      <p className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
-                        {dir.roleTitle}
-                      </p>
-                      <p className="text-[10px] text-slate-400 truncate mt-0.5">
-                        {dir.email}
-                      </p>
-                    </motion.div>
-                  ))}
-                </div>
-                <LevelConnector label="Level 2 · CEO" />
-              </>
-            )}
+            {/* Organization Root */}
+            <motion.div
+              initial={{ opacity: 0, y: -12, scale: 0.95 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.3 }}
+              className="relative mt-6 w-60 rounded-2xl bg-white shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] border border-slate-100 pt-8 pb-4 px-4 text-center"
+            >
+              <div className="absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl bg-slate-800" />
+              <div className="absolute -top-6 left-1/2 -translate-x-1/2 h-12 w-12 rounded-full border-2 border-white shadow-md bg-slate-900 text-white flex items-center justify-center">
+                <Building2 className="h-5 w-5" />
+              </div>
+              <p className="text-sm font-bold text-slate-900 truncate">
+                {tree.organizationName}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Organization · {totalMembers}{" "}
+                {totalMembers === 1 ? "member" : "members"}
+              </p>
+            </motion.div>
 
-            {/* Level 2: CEO */}
-            {tree.ceos.length > 0 && (
-              <>
-                <div className="flex flex-wrap items-start justify-center gap-6">
-                  {tree.ceos.map((ceo, idx) => (
-                    <motion.div
-                      key={ceo._id}
-                      initial={{ opacity: 0, y: -12, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.28, delay: 0.05 + idx * 0.05 }}
-                      whileHover={{
-                        y: -4,
-                        boxShadow: "0 18px 34px -12px rgba(15, 23, 42, 0.16)",
-                      }}
-                      className="relative mt-6 w-56 rounded-2xl bg-white shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] border border-slate-100 pt-8 pb-4 px-4 text-center"
-                    >
-                      <div className="absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl bg-blue-600" />
-                      <div className="absolute -top-6 left-1/2 -translate-x-1/2 h-12 w-12 rounded-full border-2 border-white shadow-md overflow-hidden bg-blue-50">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={getDicebearUrl(ceo.email || ceo.name)}
-                          alt={ceo.name}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
-                      <span className="absolute top-3 left-3 rounded-md bg-blue-50 text-blue-700 px-1.5 py-0.5 text-[10px] font-bold">
-                        L2
-                      </span>
-                      <p className="text-sm font-bold text-slate-900 truncate">
-                        {ceo.name}
-                      </p>
-                      <p className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
-                        {ceo.roleTitle}
-                      </p>
-                      <p className="text-[10px] text-slate-400 truncate mt-0.5">
-                        {ceo.email}
-                      </p>
-                    </motion.div>
-                  ))}
+            {/* Leadership: L1 Director -> L2 CEO -> L3 C-Suite */}
+            {execLevels.map((level, levelIdx) => {
+              const hasMoreBelow =
+                levelIdx < execLevels.length - 1 ||
+                (tree.companies?.length ?? 0) > 0 ||
+                tree.departments.length > 0;
+              return (
+                <div key={level.key} className="flex flex-col items-center">
+                  <LevelConnector label={level.label} />
+                  <BranchRow
+                    items={level.users}
+                    getKey={(u) => u._id}
+                    itemClassName="px-4"
+                    joinBelow={hasMoreBelow}
+                    renderItem={(user, idx) => (
+                      <ExecCard user={user} level={level} index={idx} />
+                    )}
+                  />
                 </div>
-                <LevelConnector
-                  label={primaryRoot ? "Level 3 · C-Suite" : "Organization"}
+              );
+            })}
+
+            {/* Companies (Optional Multi-Company Branches) */}
+            {(tree.companies?.length ?? 0) > 0 && (
+              <>
+                <LevelConnector label="Companies" />
+                <BranchRow
+                  items={tree.companies!}
+                  getKey={(c) => c._id}
+                  itemClassName="px-6"
+                  renderItem={(company, cIdx) => (
+                    <CompanyBranch company={company} index={cIdx} />
+                  )}
                 />
               </>
             )}
 
-            {/* Level 3: C-Suite Executive (or Organization Root Card) */}
-            {primaryRoot ? (
-              <div className="flex flex-col items-center">
-                <div className="flex flex-wrap items-start justify-center gap-6">
-                  {tree.csuiteUsers.map((exec, idx) => (
-                    <motion.div
-                      key={exec._id}
-                      initial={{ opacity: 0, y: -12, scale: 0.95 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      transition={{ duration: 0.3, delay: idx * 0.05 }}
-                      whileHover={{
-                        y: -4,
-                        boxShadow: "0 18px 34px -12px rgba(15, 23, 42, 0.16)",
-                      }}
-                      className="relative mt-6 w-56 rounded-2xl bg-white shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] border border-slate-100 pt-8 pb-4 px-4 text-center"
-                    >
-                      <div className="absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl bg-slate-700" />
-                      <div className="absolute -top-6 left-1/2 -translate-x-1/2 h-12 w-12 rounded-full border-2 border-white shadow-md overflow-hidden bg-slate-100">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={getDicebearUrl(exec.email || exec.name)}
-                          alt={exec.name}
-                          className="h-full w-full object-cover"
-                        />
-                      </div>
-                      <span className="absolute top-3 left-3 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
-                        {totalMembers}
-                      </span>
-                      <p className="text-sm font-bold text-slate-900 truncate">
-                        {exec.name}
-                      </p>
-                      <p className="text-[11px] font-medium text-slate-500 truncate mt-0.5">
-                        {exec.roleTitle} · {tree.organizationName}
-                      </p>
-                      <p className="text-[10px] text-slate-400 truncate mt-0.5">
-                        {exec.email}
-                      </p>
-                    </motion.div>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <motion.div
-                initial={{ opacity: 0, y: -12, scale: 0.95 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                transition={{ duration: 0.3 }}
-                className="relative mt-6 w-60 rounded-2xl bg-white shadow-[0_6px_24px_-4px_rgba(15,23,42,0.09)] border border-slate-100 pt-8 pb-4 px-4 text-center"
-              >
-                <div className="absolute top-0 left-0 right-0 h-1.5 rounded-t-2xl bg-slate-800" />
-                <div className="absolute -top-6 left-1/2 -translate-x-1/2 h-12 w-12 rounded-full border-2 border-white shadow-md bg-slate-900 text-white flex items-center justify-center">
-                  <Building2 className="h-5 w-5" />
-                </div>
-                <span className="absolute top-3 left-3 rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-600">
-                  {totalMembers}
-                </span>
-                <p className="text-sm font-bold text-slate-900 truncate">
-                  {tree.organizationName}
-                </p>
-                <p className="text-[11px] text-slate-500 mt-0.5">
-                  Organization Root
-                </p>
-              </motion.div>
-            )}
-
-            {/* Vertical Stem from Root to Departments */}
+            {/* Direct / Organization-level Departments */}
             {tree.departments.length > 0 && (
               <>
-                <LevelConnector label="Departments" />
-
-                {/* Departments Row */}
-                <div className="relative flex items-start justify-center gap-10">
-                  {tree.departments.map((dept, deptIdx) => {
-                    const palette =
-                      DEPT_PALETTES[deptIdx % DEPT_PALETTES.length];
-                    const deptCount = countDepartmentMembers(dept.heads);
-                    const isFirst = deptIdx === 0;
-                    const isLast = deptIdx === tree.departments.length - 1;
-                    const isOnly = tree.departments.length === 1;
-
-                    return (
-                      <div
-                        key={dept._id}
-                        className="relative flex flex-col items-center"
-                      >
-                        {/* Horizontal Branch Connector */}
-                        {!isOnly && (
-                          <div
-                            className={`absolute top-0 h-[2px] bg-slate-200 ${
-                              isFirst
-                                ? "left-1/2 right-0"
-                                : isLast
-                                  ? "left-0 right-1/2"
-                                  : "left-0 right-0"
-                            }`}
-                          />
-                        )}
-                        <div className="w-[2px] h-6 bg-slate-200" />
-
-                        {/* Colored Department Pill */}
-                        <motion.div
-                          initial={{ opacity: 0, scale: 0.9 }}
-                          animate={{ opacity: 1, scale: 1 }}
-                          transition={{ duration: 0.25, delay: deptIdx * 0.06 }}
-                          whileHover={{ scale: 1.04 }}
-                          className={`inline-flex items-center gap-2 rounded-full px-4 py-1.5 text-xs font-semibold shadow-sm ${palette.pillBg}`}
-                        >
-                          <span>{dept.name}</span>
-                          <span
-                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${palette.pillCount}`}
-                          >
-                            {deptCount}
-                          </span>
-                        </motion.div>
-
-                        {/* Department Heads (L4) -> Managers (L5) -> Team Leads (L6) -> Staff (L7) */}
-                        {dept.heads.length > 0 ? (
-                          <div className="flex flex-col items-center">
-                            <LevelConnector label="Level 4 · Department Head" />
-                            <div className="relative flex items-start justify-center gap-6">
-                              {dept.heads.map((head, hIdx) => {
-                                const hFirst = hIdx === 0;
-                                const hLast = hIdx === dept.heads.length - 1;
-                                const hOnly = dept.heads.length === 1;
-                                return (
-                                  <div
-                                    key={head._id}
-                                    className="relative flex flex-col items-center"
-                                  >
-                                    {!hOnly && (
-                                      <div
-                                        className={`absolute top-0 h-[2px] bg-slate-200 ${
-                                          hFirst
-                                            ? "left-1/2 right-0"
-                                            : hLast
-                                              ? "left-0 right-1/2"
-                                              : "left-0 right-0"
-                                        }`}
-                                      />
-                                    )}
-                                    {!hOnly && (
-                                      <div className="w-[2px] h-4 bg-slate-200" />
-                                    )}
-                                    <OrgPersonNode
-                                      node={head}
-                                      topBarClass={palette.topBar}
-                                      avatarBgClass={palette.avatarBg}
-                                      index={hIdx}
-                                    />
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col items-center">
-                            <div className="w-[2px] h-5 bg-slate-200" />
-                            <div className="rounded-xl border border-dashed border-slate-300 bg-white/70 px-4 py-2.5 text-[11px] text-slate-400">
-                              No Dept Head (L4) yet
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
+                <LevelConnector
+                  label={
+                    (tree.companies?.length ?? 0) > 0
+                      ? "Direct Departments"
+                      : "Departments"
+                  }
+                />
+                <DepartmentTreeRow departments={tree.departments} />
               </>
             )}
           </div>

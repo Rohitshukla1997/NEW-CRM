@@ -67,6 +67,11 @@ const EXPORT_COLUMNS: {
     value: (d) => d.password ?? "Not stored",
   },
   { key: "roleTitle", label: "Role", value: (d) => d.roleTitle },
+  {
+    key: "organizationName",
+    label: "Organization",
+    value: (d) => d.organizationName || "Unassigned",
+  },
   { key: "hierarchyLevel", label: "Level", value: (d) => `L${d.hierarchyLevel}` },
   { key: "isActive", label: "Status", value: (d) => (d.isActive ? "Active" : "Suspended") },
   {
@@ -90,8 +95,10 @@ const EXPORT_COLUMNS: {
  */
 export function DirectorsClient({
   initialData,
+  organizations,
 }: {
   initialData: DirectorsResponse;
+  organizations: string[];
 }) {
   const queryClient = useQueryClient();
 
@@ -101,12 +108,14 @@ export function DirectorsClient({
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [roleTitle, setRoleTitle] = useState("Managing Director");
+  const [organizationName, setOrganizationName] = useState("");
 
   // Edit modal state
   const [editingDirector, setEditingDirector] = useState<DirectorProfile | null>(null);
   const [editName, setEditName] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [editRoleTitle, setEditRoleTitle] = useState("Managing Director");
+  const [editOrganizationName, setEditOrganizationName] = useState("");
   const [editPassword, setEditPassword] = useState("");
 
   const [isImportOpen, setIsImportOpen] = useState(false);
@@ -210,6 +219,7 @@ export function DirectorsClient({
         email,
         password,
         roleTitle,
+        organizationName,
       }),
     });
 
@@ -225,6 +235,7 @@ export function DirectorsClient({
     setEmail("");
     setPassword("");
     setRoleTitle("Managing Director");
+    setOrganizationName("");
     await queryClient.invalidateQueries({ queryKey: ["superadmin-directors"] });
   };
 
@@ -233,6 +244,7 @@ export function DirectorsClient({
     setEditName(director.name);
     setEditEmail(director.email);
     setEditRoleTitle(director.roleTitle);
+    setEditOrganizationName(director.organizationName ?? "");
     setEditPassword("");
   };
 
@@ -245,6 +257,7 @@ export function DirectorsClient({
       name: editName,
       email: editEmail,
       roleTitle: editRoleTitle,
+      organizationName: editOrganizationName,
     };
     if (editPassword.trim().length >= 6) {
       body.newPassword = editPassword.trim();
@@ -358,6 +371,23 @@ export function DirectorsClient({
         cell: ({ row }) => (
           <div className="text-center text-sm text-slate-700">
             {row.original.roleTitle}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "orgUnitName",
+        header: ({ column }) => (
+          <DataTableColumnHeader
+            column={column}
+            title="Organization"
+            className="justify-center"
+          />
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-700">
+            {row.original.organizationName || (
+              <span className="text-slate-400">Unassigned</span>
+            )}
           </div>
         ),
       },
@@ -601,6 +631,21 @@ export function DirectorsClient({
                   />
                 </div>
                 <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Organization</Label>
+                  <select
+                    value={organizationName}
+                    onChange={(e) => setOrganizationName(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+                  >
+                    <option value="">Unassigned</option>
+                    {organizations.map((org) => (
+                      <option key={org} value={org}>
+                        {org}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
                   <Label className="text-xs font-semibold">Password</Label>
                   <PasswordInput
                     value={password}
@@ -648,7 +693,6 @@ export function DirectorsClient({
         searchPlaceholder="Search Director..."
         isLoading={isLoading}
         ariaLabel="Director provisioning table"
-        bordered
         storageKey="novacrm-superadmin-directors"
         allowAllRows
       />
@@ -719,6 +763,27 @@ export function DirectorsClient({
                 readOnly
                 className="bg-slate-100 text-slate-600 cursor-not-allowed"
               />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Organization</Label>
+              <select
+                value={editOrganizationName}
+                onChange={(e) => setEditOrganizationName(e.target.value)}
+                className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+              >
+                <option value="">Unassigned</option>
+                {editOrganizationName &&
+                  !organizations.includes(editOrganizationName) && (
+                    <option value={editOrganizationName}>
+                      {editOrganizationName}
+                    </option>
+                  )}
+                {organizations.map((org) => (
+                  <option key={org} value={org}>
+                    {org}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="space-y-1">
               <Label className="text-xs font-semibold">

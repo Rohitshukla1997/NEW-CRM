@@ -10,8 +10,10 @@ import {
   type SortingState,
   type VisibilityState,
 } from "@tanstack/react-table";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import {
   useCallback,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -54,7 +56,7 @@ interface DataTableProps<TData, TValue> {
   toolbarActions?: ReactNode;
   ariaLabel?: string;
   onRowClick?: (row: TData) => void;
-  /** Draw vertical borders between cells (grid look). */
+  /** Draw vertical borders between cells (grid look). Default true. */
   bordered?: boolean;
   /** Let users drag header edges to resize columns (Excel-style). Default true. */
   resizable?: boolean;
@@ -62,6 +64,17 @@ interface DataTableProps<TData, TValue> {
   storageKey?: string;
   /** Offer "All" in rows-per-page (requested as limit = meta.total). */
   allowAllRows?: boolean;
+  /** Rows-per-page choices. Defaults to 10, 20, 30, 50. */
+  pageSizes?: number[];
+  /**
+   * Render only the rows in view. The body scrolls inside the table (header
+   * stays pinned) up to `maxHeight`; worth turning on for large pages.
+   */
+  virtualized?: boolean;
+  /** Height cap of the scrolling body when virtualized. Default "70vh". */
+  maxHeight?: string | number;
+  /** Estimated row height in px when virtualized; rows are measured after render. */
+  estimatedRowHeight?: number;
 }
 
 type ColumnWidths = Record<string, number>;
@@ -149,14 +162,19 @@ export function DataTable<TData, TValue>({
   toolbarActions,
   ariaLabel = "CRM records table",
   onRowClick,
-  bordered = false,
+  bordered = true,
   resizable = true,
   storageKey,
   allowAllRows = false,
+  pageSizes,
+  virtualized = false,
+  maxHeight = "70vh",
+  estimatedRowHeight = 53,
 }: DataTableProps<TData, TValue>) {
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const { widths, setDraft, commit } = useColumnWidths(storageKey);
   const tableRef = useRef<HTMLTableElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const resolvedPageCount =
     pageCount ??
@@ -182,6 +200,29 @@ export function DataTable<TData, TValue>({
     onColumnVisibilityChange: setColumnVisibility,
     getCoreRowModel: getCoreRowModel(),
   });
+
+  const rows = table.getRowModel().rows;
+  const virtualizer = useVirtualizer({
+    count: virtualized && !isLoading ? rows.length : 0,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => estimatedRowHeight,
+    overscan: 10,
+    getItemKey: (index) => rows[index]?.id ?? index,
+  });
+  const virtualRows = virtualizer.getVirtualItems();
+  const paddingTop = virtualRows.length > 0 ? virtualRows[0].start : 0;
+  const paddingBottom =
+    virtualRows.length > 0
+      ? virtualizer.getTotalSize() - virtualRows[virtualRows.length - 1].end
+      : 0;
+  const renderedRows = virtualized
+    ? virtualRows.map((v) => ({ row: rows[v.index], index: v.index }))
+    : rows.map((row, index) => ({ row, index }));
+
+  // A new page of data starts at the top of the scrolling body.
+  useEffect(() => {
+    if (virtualized && scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [virtualized, data]);
 
   const visibleColumnIds = table.getVisibleLeafColumns().map((c) => c.id);
   // Until the user resizes something, the table keeps its natural auto layout.
@@ -323,10 +364,17 @@ export function DataTable<TData, TValue>({
       </div>
 
       <div
+        ref={scrollRef}
         tabIndex={0}
         role="region"
         aria-label={ariaLabel}
-        className="overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2874f0]"
+        style={virtualized ? { maxHeight } : undefined}
+        className={`focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2874f0] ${
+          virtualized
+            ? // One scroller for both axes, so the sticky header pins to it.
+              "overflow-auto [&>[data-slot=table-container]]:overflow-visible"
+            : "overflow-x-auto"
+        }`}
       >
         <Table
           ref={tableRef}
@@ -337,7 +385,9 @@ export function DataTable<TData, TValue>({
           }
         >
           <TableHeader
-            className={`bg-slate-50/80${bordered ? " [&_tr]:border-slate-200" : ""}`}
+            className={`${
+              virtualized ? "sticky top-0 z-20 bg-slate-50 shadow-[0_1px_0_0_var(--color-slate-200)]" : "bg-slate-50/80"
+            }${bordered ? " [&_tr]:border-slate-200" : ""}`}
           >
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id} className="hover:bg-transparent">
@@ -407,10 +457,18 @@ export function DataTable<TData, TValue>({
                   </TableRow>
                 )
               )
-            ) : table.getRowModel().rows.length > 0 ? (
-              table.getRowModel().rows.map((row) => (
+            ) : rows.length > 0 ? (
+              <>
+              {virtualized && paddingTop > 0 && (
+                <tr aria-hidden="true">
+                  <td colSpan={visibleColumnIds.length} style={{ height: paddingTop, padding: 0 }} />
+                </tr>
+              )}
+              {renderedRows.map(({ row, index }) => (
                 <TableRow
                   key={row.id}
+                  data-index={index}
+                  ref={virtualized ? virtualizer.measureElement : undefined}
                   onClick={() => onRowClick?.(row.original)}
                   className={
                     onRowClick
@@ -433,7 +491,13 @@ export function DataTable<TData, TValue>({
                     </TableCell>
                   ))}
                 </TableRow>
-              ))
+              ))}
+              {virtualized && paddingBottom > 0 && (
+                <tr aria-hidden="true">
+                  <td colSpan={visibleColumnIds.length} style={{ height: paddingBottom, padding: 0 }} />
+                </tr>
+              )}
+              </>
             ) : (
               <TableRow>
                 <TableCell
@@ -452,6 +516,10 @@ export function DataTable<TData, TValue>({
         table={table}
         totalCount={totalCount}
         allowAllRows={allowAllRows}
+        pageSizes={pageSizes}
+        onPageSizeChange={(nextSize) =>
+          onPaginationChange({ pageIndex: 0, pageSize: nextSize })
+        }
       />
     </div>
   );

@@ -1,12 +1,23 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
-import { Download, FileSearch, RotateCcw } from "lucide-react";
+import type { DateRange } from "react-day-picker";
+import { Download, FileSearch, Filter, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
+import {
+  DataTableColumnFilter,
+  type ColumnFilterOption,
+} from "@/components/ui/data-table-column-filter";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
 import { Separator } from "@/components/ui/separator";
 import {
   Sheet,
@@ -49,6 +60,20 @@ interface AuditActorOption {
   managerId?: string;
 }
 
+type AuditFilterKey = "actor" | "actionResource" | "decision" | "reason";
+type AuditFilters = Partial<Record<AuditFilterKey, string[]>>;
+type AuditFacets = Record<AuditFilterKey, ColumnFilterOption[]>;
+
+const EMPTY_FACETS: AuditFacets = {
+  actor: [],
+  actionResource: [],
+  reason: [],
+  decision: [
+    { value: "ALLOW", label: "ALLOW" },
+    { value: "DENY", label: "DENY" },
+  ],
+};
+
 const LEVEL_NAMES: Record<number, string> = {
   0: "L0 · SuperAdmin",
   1: "L1 · Director",
@@ -62,7 +87,9 @@ const LEVEL_NAMES: Record<number, string> = {
 
 export default function AuditLogsPage() {
   const me = useSessionUser();
-  const [decisionFilter, setDecisionFilter] = useState<string>("ALL");
+  // Excel-style per-column filters, applied on the server across all pages.
+  const [columnFilters, setColumnFilters] = useState<AuditFilters>({});
+  const [dateRange, setDateRange] = useState<DateRange | undefined>();
   const [selectedByLevel, setSelectedByLevel] = useState<Record<number, string>>({});
   const [searchByLevel, setSearchByLevel] = useState<Record<number, string>>({});
   const [selectedEvent, setSelectedEvent] = useState<AuditRow | null>(null);
@@ -92,25 +119,65 @@ export default function AuditLogsPage() {
     initialPageSize: 20,
   });
 
+  const resetToFirstPage = useCallback(
+    () => setPagination((p) => (p.pageIndex === 0 ? p : { ...p, pageIndex: 0 })),
+    [setPagination]
+  );
+  const setColumnFilter = useCallback(
+    (key: AuditFilterKey, values: string[]) => {
+      setColumnFilters((prev) => ({ ...prev, [key]: values }));
+      resetToFirstPage();
+    },
+    [resetToFirstPage]
+  );
+  const decisionValues = useMemo(
+    () => columnFilters.decision ?? [],
+    [columnFilters.decision]
+  );
+  const decisionTab = decisionValues.length === 1 ? decisionValues[0] : "ALL";
+
+  // Whole local days: from the start of the first to the end of the last.
+  const dateParams = useMemo(() => {
+    if (!dateRange?.from) return null;
+    const start = new Date(dateRange.from);
+    start.setHours(0, 0, 0, 0);
+    const end = new Date(dateRange.to ?? dateRange.from);
+    end.setHours(23, 59, 59, 999);
+    return { from: start.toISOString(), to: end.toISOString() };
+  }, [dateRange]);
+
   const { data, isLoading } = useQuery({
-    queryKey: ["audit-logs", apiParams, decisionFilter, branchRootId],
+    queryKey: ["audit-logs", apiParams, columnFilters, dateParams, branchRootId],
     queryFn: async () => {
       const qs = new URLSearchParams({
         page: String(apiParams.page),
         limit: String(apiParams.limit),
         search: apiParams.search,
-        decision: decisionFilter === "ALL" ? "" : decisionFilter,
         branchRootId,
       });
+      if (apiParams.sort) qs.set("sort", apiParams.sort);
+      if (apiParams.order) qs.set("order", apiParams.order);
+      for (const [key, values] of Object.entries(columnFilters)) {
+        for (const value of values ?? []) qs.append(key, value);
+      }
+      if (dateParams) {
+        qs.set("from", dateParams.from);
+        qs.set("to", dateParams.to);
+      }
       const res = await fetch(`/api/v1/audit?${qs.toString()}`);
       if (!res.ok) throw new Error("Failed to load audit logs");
       return (await res.json()) as {
         data: AuditRow[];
         meta: { total: number; totalPages: number };
         options: { actors: AuditActorOption[] };
+        facets: AuditFacets;
       };
     },
+    // Keep the last page (and its filter values) on screen while the next loads.
+    placeholderData: (prev) => prev,
   });
+
+  const facets = data?.facets ?? EMPTY_FACETS;
 
   const scopedActors = data?.options?.actors ?? [];
 
@@ -182,7 +249,17 @@ export default function AuditLogsPage() {
       {
         accessorKey: "createdAt",
         header: ({ column }) => (
-          <DataTableColumnHeader column={column} title="Timestamp" />
+          <div className="flex items-center gap-1">
+            <DataTableColumnHeader column={column} title="Timestamp" />
+            <DateColumnFilter
+              title="Timestamp"
+              value={dateRange}
+              onChange={(range) => {
+                setDateRange(range);
+                resetToFirstPage();
+              }}
+            />
+          </div>
         ),
         cell: ({ row }) => (
           <span className="font-mono text-xs text-slate-600">
@@ -193,7 +270,15 @@ export default function AuditLogsPage() {
       {
         accessorKey: "actorEmail",
         header: ({ column }) => (
-          <DataTableColumnHeader column={column} title="Actor" />
+          <div className="flex items-center gap-1">
+            <DataTableColumnHeader column={column} title="Actor" />
+            <DataTableColumnFilter
+              title="Actor"
+              options={facets.actor}
+              selected={columnFilters.actor ?? []}
+              onChange={(v) => setColumnFilter("actor", v)}
+            />
+          </div>
         ),
         cell: ({ row }) => (
           <div>
@@ -218,7 +303,16 @@ export default function AuditLogsPage() {
       },
       {
         accessorKey: "action",
-        header: "Action",
+        header: () => (
+          <HeaderWithFilter title="Action">
+            <DataTableColumnFilter
+              title="Action"
+              options={facets.actionResource}
+              selected={columnFilters.actionResource ?? []}
+              onChange={(v) => setColumnFilter("actionResource", v)}
+            />
+          </HeaderWithFilter>
+        ),
         cell: ({ row }) => (
           <span className="font-mono text-xs text-slate-700">
             {row.original.action} &middot; {row.original.resourceType}
@@ -227,7 +321,16 @@ export default function AuditLogsPage() {
       },
       {
         accessorKey: "decision",
-        header: "Decision",
+        header: () => (
+          <HeaderWithFilter title="Decision">
+            <DataTableColumnFilter
+              title="Decision"
+              options={facets.decision}
+              selected={decisionValues}
+              onChange={(v) => setColumnFilter("decision", v)}
+            />
+          </HeaderWithFilter>
+        ),
         cell: ({ row }) => (
           <Badge
             variant="outline"
@@ -243,7 +346,16 @@ export default function AuditLogsPage() {
       },
       {
         accessorKey: "reason",
-        header: "Reason",
+        header: () => (
+          <HeaderWithFilter title="Reason">
+            <DataTableColumnFilter
+              title="Reason"
+              options={facets.reason}
+              selected={columnFilters.reason ?? []}
+              onChange={(v) => setColumnFilter("reason", v)}
+            />
+          </HeaderWithFilter>
+        ),
         cell: ({ row }) => (
           <span className="text-xs text-slate-600">{row.original.reason}</span>
         ),
@@ -258,7 +370,7 @@ export default function AuditLogsPage() {
         ),
       },
     ],
-    []
+    [facets, columnFilters, dateRange, decisionValues, resetToFirstPage, setColumnFilter]
   );
 
   return (
@@ -281,9 +393,11 @@ export default function AuditLogsPage() {
               <button
                 key={tab}
                 type="button"
-                onClick={() => setDecisionFilter(tab)}
+                onClick={() =>
+                  setColumnFilter("decision", tab === "ALL" ? [] : [tab])
+                }
                 className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
-                  decisionFilter === tab
+                  decisionTab === tab
                     ? "bg-white text-slate-900 shadow-2xs"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
@@ -386,6 +500,8 @@ export default function AuditLogsPage() {
         isLoading={isLoading}
         ariaLabel="Immutable audit logs table"
         onRowClick={(row) => setSelectedEvent(row)}
+        pageSizes={[20, 50, 100, 250, 500]}
+        virtualized
       />
 
       <Sheet
@@ -459,5 +575,99 @@ export default function AuditLogsPage() {
         </SheetContent>
       </Sheet>
     </div>
+  );
+}
+
+function HeaderWithFilter({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-1 text-xs font-semibold text-slate-700">
+      {title}
+      {children}
+    </div>
+  );
+}
+
+/** Funnel-style header filter for a date range, matching DataTableColumnFilter. */
+function DateColumnFilter({
+  title,
+  value,
+  onChange,
+}: {
+  title: string;
+  value: DateRange | undefined;
+  onChange: (range: DateRange | undefined) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<DateRange | undefined>(value);
+  const isActive = Boolean(value?.from);
+
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setDraft(value);
+        setOpen(next);
+      }}
+    >
+      <PopoverTrigger
+        render={
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={isActive ? `Filter ${title} (date range set)` : `Filter ${title}`}
+            className={`h-6 w-6 shrink-0 ${
+              isActive
+                ? "text-[#2874f0] bg-blue-50 hover:bg-blue-100"
+                : "text-slate-400 hover:text-slate-700"
+            }`}
+          />
+        }
+      >
+        <Filter className="h-3.5 w-3.5" fill={isActive ? "currentColor" : "none"} />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-auto p-0 gap-0 bg-white">
+        <Calendar
+          mode="range"
+          selected={draft}
+          onSelect={setDraft}
+          numberOfMonths={2}
+          disabled={{ after: new Date() }}
+        />
+        <div className="flex items-center justify-between gap-2 border-t border-slate-100 p-2">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={!isActive}
+            onClick={() => {
+              onChange(undefined);
+              setOpen(false);
+            }}
+            className="h-8 text-xs"
+          >
+            Clear filter
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!draft?.from}
+            onClick={() => {
+              onChange(draft);
+              setOpen(false);
+            }}
+            className="h-8 bg-[#1e2330] text-xs text-white hover:bg-[#2a3142]"
+          >
+            OK
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }

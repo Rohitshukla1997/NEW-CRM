@@ -5,14 +5,18 @@ import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
+  Briefcase,
   Building2,
   ChevronLeft,
   ChevronRight,
+  Crown,
   Eye,
   Pencil,
   Plus,
+  Power,
   Search,
   Trash2,
+  Users,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useDebounce } from "@/hooks/use-debounce";
+import { useSessionUser } from "@/components/providers/session-user-provider";
 import {
   Dialog,
   DialogContent,
@@ -30,9 +35,20 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 
+interface CompanySummary {
+  _id: string;
+  name: string;
+  code: string;
+  isActive: boolean;
+  primaryCeo: { _id: string; name: string; email: string; isActive: boolean } | null;
+  employeeCount: number;
+  departments: { _id: string; name: string }[];
+}
+
 interface OrgGroup {
   organizationName: string;
   departments: { _id: string; name: string }[];
+  companies: CompanySummary[];
 }
 
 interface OrgMeta {
@@ -44,6 +60,8 @@ interface OrgMeta {
 
 export default function OrgStructurePage() {
   const queryClient = useQueryClient();
+  const me = useSessionUser();
+  const canManageCompanies = (me?.hierarchyLevel ?? 99) <= 1;
 
   // Pagination & search state
   const [page, setPage] = useState(1);
@@ -63,7 +81,14 @@ export default function OrgStructurePage() {
 
   // Quick Add Department modal state
   const [addingToOrg, setAddingToOrg] = useState<string | null>(null);
+  const [quickDeptCompanyId, setQuickDeptCompanyId] = useState<string>("");
   const [quickDeptName, setQuickDeptName] = useState("");
+
+  // Create / Edit Company modal state
+  const [companyModalOrg, setCompanyModalOrg] = useState<string | null>(null);
+  const [editingCompany, setEditingCompany] = useState<CompanySummary | null>(null);
+  const [companyName, setCompanyName] = useState("");
+  const [companyCode, setCompanyCode] = useState("");
 
   const { data, isLoading } = useQuery({
     queryKey: ["org-units", { page, limit, search: debouncedSearch }],
@@ -87,6 +112,8 @@ export default function OrgStructurePage() {
       queryClient.invalidateQueries({ queryKey: ["org-units"] }),
       queryClient.invalidateQueries({ queryKey: ["admin-setup-org-units"] }),
       queryClient.invalidateQueries({ queryKey: ["admin-setup"] }),
+      queryClient.invalidateQueries({ queryKey: ["companies"] }),
+      queryClient.invalidateQueries({ queryKey: ["org-tree-page"] }),
     ]);
   };
 
@@ -195,6 +222,7 @@ export default function OrgStructurePage() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         organizationName: addingToOrg,
+        companyId: quickDeptCompanyId || null,
         departments: [quickDeptName.trim()],
       }),
     });
@@ -205,7 +233,91 @@ export default function OrgStructurePage() {
     }
     toast.success(`Added "${quickDeptName.trim()}" to ${addingToOrg}`);
     setAddingToOrg(null);
+    setQuickDeptCompanyId("");
     setQuickDeptName("");
+    await invalidateOrg();
+  };
+
+  const openCreateCompanyModal = (organizationName: string) => {
+    setEditingCompany(null);
+    setCompanyModalOrg(organizationName);
+    setCompanyName("");
+    setCompanyCode("");
+  };
+
+  const openEditCompanyModal = (organizationName: string, company: CompanySummary) => {
+    setCompanyModalOrg(organizationName);
+    setEditingCompany(company);
+    setCompanyName(company.name);
+    setCompanyCode(company.code ?? "");
+  };
+
+  const handleSaveCompany = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!companyModalOrg || !companyName.trim()) return;
+
+    const isEdit = Boolean(editingCompany);
+    const res = await fetch("/api/v1/companies", {
+      method: isEdit ? "PATCH" : "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(
+        isEdit
+          ? {
+              id: editingCompany!._id,
+              name: companyName.trim(),
+              code: companyCode.trim().toUpperCase(),
+            }
+          : {
+              organizationName: companyModalOrg,
+              name: companyName.trim(),
+              code: companyCode.trim().toUpperCase(),
+            }
+      ),
+    });
+
+    const payload = (await res.json()) as { error?: string; reason?: string };
+    if (!res.ok) {
+      toast.error(payload.reason ?? payload.error ?? "Failed to save company");
+      return;
+    }
+
+    toast.success(
+      isEdit
+        ? `Updated company "${companyName.trim()}"`
+        : `Created company "${companyName.trim()}" under ${companyModalOrg}`
+    );
+    setCompanyModalOrg(null);
+    setEditingCompany(null);
+    setCompanyName("");
+    setCompanyCode("");
+    await invalidateOrg();
+  };
+
+  const handleToggleCompany = async (company: CompanySummary) => {
+    const res = await fetch("/api/v1/companies", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: company._id, isActive: !company.isActive }),
+    });
+    const payload = (await res.json()) as { error?: string; reason?: string };
+    if (!res.ok) {
+      toast.error(payload.reason ?? payload.error ?? "Failed to update company status");
+      return;
+    }
+    toast.success(`${company.name} is now ${!company.isActive ? "Active" : "Inactive"}`);
+    await invalidateOrg();
+  };
+
+  const handleDeleteCompany = async (company: CompanySummary) => {
+    const res = await fetch(`/api/v1/companies?id=${encodeURIComponent(company._id)}`, {
+      method: "DELETE",
+    });
+    const payload = (await res.json()) as { error?: string; reason?: string };
+    if (!res.ok) {
+      toast.error(payload.reason ?? payload.error ?? "Failed to delete company");
+      return;
+    }
+    toast.success(`Deleted company "${company.name}"`);
     await invalidateOrg();
   };
 
@@ -393,15 +505,25 @@ export default function OrgStructurePage() {
                       <h3 className="text-sm font-bold text-slate-900 truncate">
                         {group.organizationName}
                       </h3>
-                      <Badge
-                        variant="outline"
-                        className="text-[10px] font-medium mt-0.5"
-                      >
-                        {group.departments.length}{" "}
-                        {group.departments.length === 1
-                          ? "Department"
-                          : "Departments"}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                        {group.companies.length > 0 && (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] font-medium border-blue-200 bg-blue-50 text-blue-700"
+                          >
+                            {group.companies.length}{" "}
+                            {group.companies.length === 1 ? "Company" : "Companies"}
+                          </Badge>
+                        )}
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-medium"
+                        >
+                          {group.departments.length +
+                            group.companies.reduce((s, c) => s + c.departments.length, 0)}{" "}
+                          Depts
+                        </Badge>
+                      </div>
                     </div>
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
@@ -441,41 +563,183 @@ export default function OrgStructurePage() {
                   </div>
                 </div>
 
-                <div className="space-y-1.5 pt-1 border-t border-slate-100">
-                  {group.departments.map((dept) => (
-                    <div
-                      key={dept._id}
-                      className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs"
-                    >
-                      <span className="font-medium text-slate-700 truncate">
-                        {dept.name}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteDept(dept._id, dept.name)}
-                        className="text-slate-400 hover:text-red-600 shrink-0"
-                        aria-label={`Remove ${dept.name}`}
+                {/* Companies inside Organization (Optional) */}
+                {group.companies.length > 0 && (
+                  <div className="space-y-2 pt-2 border-t border-slate-100">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                      Companies
+                    </p>
+                    {group.companies.map((comp) => (
+                      <div
+                        key={comp._id}
+                        className={`rounded-lg border p-2.5 space-y-1.5 ${
+                          comp.isActive
+                            ? "border-slate-200/80 bg-slate-50/70"
+                            : "border-dashed border-slate-200 bg-slate-50/30 opacity-70"
+                        }`}
                       >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Briefcase className="h-3 w-3 text-blue-600 shrink-0" />
+                              <span className="text-xs font-bold text-slate-900 truncate">
+                                {comp.name}
+                              </span>
+                              {comp.code && (
+                                <span className="rounded bg-white border border-slate-200 px-1 py-0.2 text-[9px] font-mono font-semibold text-slate-600">
+                                  {comp.code}
+                                </span>
+                              )}
+                              {!comp.isActive && (
+                                <span className="text-[9px] font-semibold text-rose-600">
+                                  Inactive
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2 mt-0.5 text-[10px] text-slate-500">
+                              <span className="inline-flex items-center gap-1 truncate">
+                                <Crown className="h-2.5 w-2.5 text-amber-500 shrink-0" />
+                                {comp.primaryCeo ? comp.primaryCeo.name : "No CEO"}
+                              </span>
+                              <span>·</span>
+                              <span className="inline-flex items-center gap-1 shrink-0">
+                                <Users className="h-2.5 w-2.5 text-slate-400" />
+                                {comp.employeeCount}
+                              </span>
+                            </div>
+                          </div>
+                          {canManageCompanies && (
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAddingToOrg(group.organizationName);
+                                  setQuickDeptCompanyId(comp._id);
+                                  setQuickDeptName("");
+                                }}
+                                className="p-1 rounded text-blue-600 hover:bg-blue-50"
+                                title="Add department to company"
+                                aria-label={`Add department to ${comp.name}`}
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditCompanyModal(group.organizationName, comp)}
+                                className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-slate-200/60"
+                                title="Edit company"
+                                aria-label={`Edit ${comp.name}`}
+                              >
+                                <Pencil className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleToggleCompany(comp)}
+                                className="p-1 rounded text-slate-500 hover:bg-slate-200/60"
+                                title={comp.isActive ? "Deactivate company" : "Activate company"}
+                                aria-label={`Toggle ${comp.name}`}
+                              >
+                                <Power
+                                  className={`h-3 w-3 ${
+                                    comp.isActive ? "text-amber-600" : "text-emerald-600"
+                                  }`}
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteCompany(comp)}
+                                className="p-1 rounded text-slate-400 hover:text-red-600 hover:bg-red-50"
+                                title="Delete company"
+                                aria-label={`Delete ${comp.name}`}
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        {comp.departments.length > 0 && (
+                          <div className="flex flex-wrap gap-1 pt-1">
+                            {comp.departments.map((dept) => (
+                              <span
+                                key={dept._id}
+                                className="inline-flex items-center gap-1 rounded-md bg-white border border-slate-200 px-2 py-0.5 text-[10px] font-medium text-slate-700"
+                              >
+                                {dept.name}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteDept(dept._id, dept.name)}
+                                  className="text-slate-400 hover:text-red-600"
+                                  aria-label={`Remove ${dept.name}`}
+                                >
+                                  <X className="h-2.5 w-2.5" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Direct / Organization-level Departments */}
+                {group.departments.length > 0 && (
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                    {group.companies.length > 0 && (
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                        Direct Departments
+                      </p>
+                    )}
+                    {group.departments.map((dept) => (
+                      <div
+                        key={dept._id}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs"
+                      >
+                        <span className="font-medium text-slate-700 truncate">
+                          {dept.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteDept(dept._id, dept.name)}
+                          className="text-slate-400 hover:text-red-600 shrink-0"
+                          aria-label={`Remove ${dept.name}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="w-full h-8 text-xs font-medium"
-                onClick={() => {
-                  setAddingToOrg(group.organizationName);
-                  setQuickDeptName("");
-                }}
-              >
-                <Plus className="mr-1 h-3.5 w-3.5" />
-                Add Department
-              </Button>
+              <div className="flex items-center gap-2">
+                {canManageCompanies && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="flex-1 h-8 text-xs font-medium"
+                    onClick={() => openCreateCompanyModal(group.organizationName)}
+                  >
+                    <Briefcase className="mr-1 h-3.5 w-3.5" />
+                    Add Company
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="flex-1 h-8 text-xs font-medium"
+                  onClick={() => {
+                    setAddingToOrg(group.organizationName);
+                    setQuickDeptCompanyId("");
+                    setQuickDeptName("");
+                  }}
+                >
+                  <Plus className="mr-1 h-3.5 w-3.5" />
+                  Add Dept
+                </Button>
+              </div>
             </div>
           ))}
         </div>
@@ -621,7 +885,10 @@ export default function OrgStructurePage() {
       <Dialog
         open={Boolean(addingToOrg)}
         onOpenChange={(open) => {
-          if (!open) setAddingToOrg(null);
+          if (!open) {
+            setAddingToOrg(null);
+            setQuickDeptCompanyId("");
+          }
         }}
       >
         <DialogContent className="rounded-2xl shadow-2xl border-slate-100 sm:max-w-sm bg-white">
@@ -634,12 +901,35 @@ export default function OrgStructurePage() {
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleQuickAddDept} className="space-y-3 pt-2">
+            {(() => {
+              const targetGroup = groups.find((g) => g.organizationName === addingToOrg);
+              const orgCompanies = targetGroup?.companies ?? [];
+              if (orgCompanies.length === 0) return null;
+              return (
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold">Company (Optional)</Label>
+                  <select
+                    value={quickDeptCompanyId}
+                    onChange={(e) => setQuickDeptCompanyId(e.target.value)}
+                    className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+                  >
+                    <option value="">Organization-level (No company)</option>
+                    {orgCompanies.map((c) => (
+                      <option key={c._id} value={c._id}>
+                        {c.name}
+                        {c.code ? ` (${c.code})` : ""}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              );
+            })()}
             <div className="space-y-1">
               <Label className="text-xs font-semibold">Department Name</Label>
               <Input
                 value={quickDeptName}
                 onChange={(e) => setQuickDeptName(e.target.value)}
-                placeholder="e.g. AI Engineer"
+                placeholder="e.g. Sales"
                 required
               />
             </div>
@@ -647,7 +937,10 @@ export default function OrgStructurePage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setAddingToOrg(null)}
+                onClick={() => {
+                  setAddingToOrg(null);
+                  setQuickDeptCompanyId("");
+                }}
               >
                 Cancel
               </Button>
@@ -656,6 +949,68 @@ export default function OrgStructurePage() {
                 className="bg-[#1e2330] hover:bg-[#2a3142] text-white"
               >
                 Add Department
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create / Edit Company Modal */}
+      <Dialog
+        open={Boolean(companyModalOrg)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setCompanyModalOrg(null);
+            setEditingCompany(null);
+          }
+        }}
+      >
+        <DialogContent className="rounded-2xl shadow-2xl border-slate-100 sm:max-w-sm bg-white">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-slate-900">
+              {editingCompany ? "Edit Company" : "Add Company"}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500">
+              {editingCompany
+                ? `Update company inside ${companyModalOrg}.`
+                : `Create a new company under ${companyModalOrg}. Assign its primary CEO in Admin Setup.`}
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveCompany} className="space-y-3 pt-2">
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Company Name</Label>
+              <Input
+                value={companyName}
+                onChange={(e) => setCompanyName(e.target.value)}
+                placeholder="e.g. HBG Retail"
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold">Company Code (Optional)</Label>
+              <Input
+                value={companyCode}
+                onChange={(e) => setCompanyCode(e.target.value.toUpperCase())}
+                placeholder="e.g. RETL"
+                maxLength={20}
+              />
+            </div>
+            <DialogFooter className="pt-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setCompanyModalOrg(null);
+                  setEditingCompany(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                className="bg-[#1e2330] hover:bg-[#2a3142] text-white"
+              >
+                {editingCompany ? "Save Changes" : "Create Company"}
               </Button>
             </DialogFooter>
           </form>

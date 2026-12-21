@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { ShieldAlert } from "lucide-react";
 import { DataTablePageSkeleton } from "@/components/ui/data-table-page-skeleton";
 import { guardServerRender } from "@/lib/auth/policy";
-import { listDirectors } from "@/lib/superadmin/directors";
+import { listDirectors, listOrganizationNames } from "@/lib/superadmin/directors";
 import { DirectorsClient } from "./directors-client";
 
 /**
@@ -42,6 +42,9 @@ async function DirectorsContent() {
     );
   }
 
-  const initialData = await listDirectors({ tenantId: guard.user.tenantId });
-  return <DirectorsClient initialData={initialData} />;
+  const [initialData, organizations] = await Promise.all([
+    listDirectors({ tenantId: guard.user.tenantId }),
+    listOrganizationNames(guard.user.tenantId),
+  ]);
+  return <DirectorsClient initialData={initialData} organizations={organizations} />;
 }

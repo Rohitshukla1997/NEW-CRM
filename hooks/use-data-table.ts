@@ -58,7 +58,7 @@ export function useDataTable({
       };
       if (
         typeof parsed.pageSize === "number" &&
-        (parsed.pageSize > 0 || parsed.pageSize === PAGE_SIZE_ALL)
+        (parsed.pageSize >= 5 || parsed.pageSize === PAGE_SIZE_ALL)
       ) {
         setPagination((prev) => ({ ...prev, pageSize: parsed.pageSize! }));
       }

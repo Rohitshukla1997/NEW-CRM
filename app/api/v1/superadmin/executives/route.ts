@@ -36,6 +36,7 @@ const CreateDirectorSchema = z.object({
   email: z.string().email(),
   password: z.string().min(6),
   roleTitle: z.string().min(2).optional(),
+  organizationName: z.string().trim().optional(),
 });
 
 /** Max rows per bulk import request; each row needs a bcrypt hash. */
@@ -61,6 +62,7 @@ const PatchDirectorSchema = z.object({
   name: z.string().min(2).optional(),
   email: z.string().email().optional(),
   roleTitle: z.string().min(2).optional(),
+  organizationName: z.string().trim().optional(),
   isActive: z.boolean().optional(),
   newPassword: z.string().min(6).optional(),
 });
@@ -177,6 +179,7 @@ export async function POST(req: NextRequest) {
     department: "GOVERNANCE",
     tier: "DIRECTOR",
     hierarchyLevel: 1,
+    orgUnitName: parsed.data.organizationName?.trim() || "",
     allowedModules: DIRECTOR_MODULES,
     createdBy: guard.user.id,
     isActive: true,
@@ -191,6 +194,7 @@ export async function POST(req: NextRequest) {
         roleCode: created.roleCode,
         roleTitle: created.roleTitle,
         hierarchyLevel: created.hierarchyLevel,
+        organizationName: created.orgUnitName ?? "",
         isActive: created.isActive,
       },
     },
@@ -273,6 +277,7 @@ async function bulkImportDirectors(
         department: "GOVERNANCE",
         tier: "DIRECTOR",
         hierarchyLevel: 1,
+        orgUnitName: data.organizationName?.trim() || "",
         allowedModules: DIRECTOR_MODULES,
         createdBy: actor.id,
         isActive: true,
@@ -340,6 +345,10 @@ export async function PATCH(req: NextRequest) {
   const updates: Record<string, unknown> = {};
   if (parsed.data.name) updates.name = parsed.data.name.trim();
   if (parsed.data.email) updates.email = parsed.data.email.toLowerCase().trim();
+  if (parsed.data.roleTitle) updates.roleTitle = parsed.data.roleTitle.trim();
+  if (typeof parsed.data.organizationName === "string") {
+    updates.orgUnitName = parsed.data.organizationName.trim();
+  }
   if (typeof parsed.data.isActive === "boolean") updates.isActive = parsed.data.isActive;
   if (parsed.data.newPassword) {
     updates.passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);

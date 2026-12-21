@@ -12,13 +12,19 @@ import {
   Pencil,
   Plus,
   Power,
+  FileSpreadsheet,
+  FileText,
   ShieldAlert,
   Trash2,
+  Upload,
   UsersRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
+import { PasswordRevealCell } from "@/components/ui/password-reveal-cell";
+import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -31,6 +37,14 @@ import {
 } from "@/components/ui/dialog";
 import { DataTable } from "@/components/ui/data-table";
 import { DataTableColumnHeader } from "@/components/ui/data-table-column-header";
+import { DataTableColumnFilter } from "@/components/ui/data-table-column-filter";
+import { exportRowsToPdf } from "@/lib/crm/export-utils";
+import { exportRowsToExcel } from "@/lib/spreadsheet";
+import {
+  ExportColumnsDialog,
+  type ExportFormat,
+} from "@/components/ui/export-columns-dialog";
+import { MemberImportDialog } from "./member-import-dialog";
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { useDataTable } from "@/hooks/use-data-table";
 import { useSessionUser } from "@/components/providers/session-user-provider";
@@ -49,13 +63,55 @@ interface MemberRow {
   hierarchyLevel: number;
   department: string;
   orgUnitName?: string;
+  companyName?: string;
   teamName?: string;
   reportingTo?: string;
   reportingToName?: string;
   reportingToTier?: string;
   isActive: boolean;
+  hasStoredPassword?: boolean;
+  password?: string | null;
   createdAt: string;
 }
+
+const EXPORT_COLUMNS: {
+  key: string;
+  label: string;
+  defaultChecked?: boolean;
+  hint?: string;
+  value: (r: MemberRow) => string;
+}[] = [
+  { key: "name", label: "Name", value: (r) => r.name },
+  { key: "employeeId", label: "Employee ID", value: (r) => r.employeeId ?? "" },
+  { key: "email", label: "Email", value: (r) => r.email },
+  {
+    key: "password",
+    label: "Password",
+    defaultChecked: false,
+    hint: "Plain-text login passwords. Keep the file safe.",
+    value: (r) => r.password ?? "Not stored",
+  },
+  { key: "mobile", label: "Mobile", value: (r) => r.mobile ?? "" },
+  { key: "roleTitle", label: "Role", value: (r) => r.roleTitle },
+  { key: "tier", label: "Tier", value: (r) => r.tier },
+  { key: "hierarchyLevel", label: "Level", value: (r) => `L${r.hierarchyLevel}` },
+  { key: "reportingToName", label: "Reporting To", value: (r) => r.reportingToName ?? "" },
+  { key: "orgUnitName", label: "Org Unit", value: (r) => r.orgUnitName ?? "" },
+  { key: "companyName", label: "Company", value: (r) => r.companyName ?? "" },
+  { key: "isActive", label: "Status", value: (r) => (r.isActive ? "Active" : "Suspended") },
+  {
+    key: "createdAt",
+    label: "Created At",
+    value: (r) =>
+      r.createdAt
+        ? new Date(r.createdAt).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })
+        : "",
+  },
+];
 
 interface ReportingManagerOption {
   _id: string;
@@ -226,13 +282,24 @@ export default function MemberManagementPage() {
     search,
     setSearch,
     apiParams,
+    reportTotal,
   } = useDataTable({
     storageKey: "novacrm-members",
     initialPageSize: 10,
   });
 
+  const [columnFilters, setColumnFilters] = useState<Record<string, string[]>>({});
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
+  const [exporting, setExporting] = useState(false);
+
+  const setColumnFilter = (key: string, values: string[]) => {
+    setColumnFilters((prev) => ({ ...prev, [key]: values }));
+    setPagination((prev) => (prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }));
+  };
+
   const { data, isLoading, error } = useQuery({
-    queryKey: ["members", apiParams, tierFilter],
+    queryKey: ["members", apiParams, tierFilter, columnFilters],
     queryFn: async () => {
       const qs = new URLSearchParams({
         page: String(apiParams.page),
@@ -246,17 +313,23 @@ export default function MemberManagementPage() {
       } else {
         qs.set("tier", tierFilter);
       }
+      for (const [key, values] of Object.entries(columnFilters)) {
+        for (const value of values ?? []) qs.append(key, value);
+      }
       const res = await fetch(`/api/v1/members?${qs.toString()}`);
       if (!res.ok) {
         const err = (await res.json()) as { reason?: string; error?: string };
         throw new Error(err.reason ?? err.error ?? "Access denied");
       }
-      return (await res.json()) as {
+      const json = (await res.json()) as {
         data: MemberRow[];
         meta: { page: number; limit: number; total: number; totalPages: number };
+        facets?: Record<string, { value: string; label: string }[]>;
         tree: HierarchyTreeNode[];
         options: { reportingManagers: ReportingManagerOption[] };
       };
+      reportTotal(json.meta.total);
+      return json;
     },
   });
 
@@ -402,6 +475,52 @@ export default function MemberManagementPage() {
     await queryClient.invalidateQueries({ queryKey: ["members"] });
   };
 
+  const handleExport = async (keys: string[], format: ExportFormat) => {
+    setExporting(true);
+    try {
+      const qs = new URLSearchParams({
+        export: "1",
+        ...(keys.includes("password") ? { includePasswords: "1" } : {}),
+        search: apiParams.search,
+        sort: apiParams.sort ?? "hierarchyLevel",
+        order: apiParams.order ?? "asc",
+      });
+      if (tierFilter === "ALL") {
+        qs.set("tiers", "TEAM_LEAD,STAFF");
+      } else {
+        qs.set("tier", tierFilter);
+      }
+      for (const [key, values] of Object.entries(columnFilters)) {
+        for (const value of values ?? []) qs.append(key, value);
+      }
+      const res = await fetch(`/api/v1/members?${qs.toString()}`);
+      if (!res.ok) {
+        const err = (await res.json()) as { reason?: string; error?: string };
+        toast.error(err.reason ?? err.error ?? "Export failed");
+        return;
+      }
+      const { data: all } = (await res.json()) as { data: MemberRow[] };
+      if (all.length === 0) {
+        toast.error("No members to export");
+        return;
+      }
+      const cols = EXPORT_COLUMNS.filter((c) => keys.includes(c.key));
+      const headers = cols.map((c) => c.label);
+      const rows = all.map((r) => cols.map((c) => c.value(r)));
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (format === "excel") {
+        await exportRowsToExcel(`members-${stamp}.xlsx`, "Members", headers, rows);
+      } else {
+        exportRowsToPdf("Team Members (L6 / L7)", `members-${stamp}.pdf`, headers, rows);
+      }
+      setExportFormat(null);
+    } catch {
+      toast.error("Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const toggleStatus = async (row: MemberRow) => {
     const res = await fetch("/api/v1/members", {
       method: "PATCH",
@@ -437,67 +556,188 @@ export default function MemberManagementPage() {
         header: ({ column }) => (
           <DataTableColumnHeader
             column={column}
-            title="Member"
+            title="Name"
             className="justify-center"
           />
         ),
         cell: ({ row }) => (
-          <div className="text-center">
-            <p className="font-semibold text-slate-900">{row.original.name}</p>
-            <p className="text-xs text-slate-500 font-mono">
-              {row.original.email}
-            </p>
-            {(row.original.employeeId || row.original.mobile) && (
-              <p className="text-[11px] text-slate-400 mt-0.5">
-                {row.original.employeeId ?? ""}
-                {row.original.employeeId && row.original.mobile ? " · " : ""}
-                {row.original.mobile ?? ""}
-              </p>
-            )}
+          <div className="text-center text-sm font-semibold text-slate-900 whitespace-nowrap">
+            {row.original.name}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "employeeId",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Employee ID
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            {row.original.employeeId || <span className="text-slate-400">—</span>}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "email",
+        header: ({ column }) => (
+          <DataTableColumnHeader
+            column={column}
+            title="Email"
+            className="justify-center"
+          />
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-700 whitespace-nowrap">
+            {row.original.email}
+          </div>
+        ),
+      },
+      {
+        id: "password",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Password
+          </div>
+        ),
+        cell: ({ row }) => (
+          <PasswordRevealCell
+            key={`${row.original._id}-${String(Boolean(row.original.hasStoredPassword))}`}
+            revealUrl={`/api/v1/members?revealId=${encodeURIComponent(row.original._id)}`}
+            hasStoredPassword={Boolean(row.original.hasStoredPassword)}
+          />
+        ),
+      },
+      {
+        accessorKey: "mobile",
+        header: () => (
+          <div className="text-center text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Mobile
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            {row.original.mobile || <span className="text-slate-400">—</span>}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "roleTitle",
+        header: () => (
+          <div className="flex items-center justify-center gap-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Role
+            <DataTableColumnFilter
+              title="Role"
+              options={data?.facets?.role ?? []}
+              selected={columnFilters.role ?? []}
+              onChange={(v) => setColumnFilter("role", v)}
+            />
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-700 whitespace-nowrap">
+            {row.original.roleTitle}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "tier",
+        header: () => (
+          <div className="flex items-center justify-center gap-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Tier
+            <DataTableColumnFilter
+              title="Tier"
+              options={data?.facets?.tierCol ?? []}
+              selected={columnFilters.tierCol ?? []}
+              onChange={(v) => setColumnFilter("tierCol", v)}
+            />
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            {row.original.tier}
           </div>
         ),
       },
       {
         accessorKey: "hierarchyLevel",
         header: ({ column }) => (
-          <DataTableColumnHeader
-            column={column}
-            title="Role & Level"
-            className="justify-center"
-          />
+          <div className="flex items-center justify-center gap-1">
+            <DataTableColumnHeader column={column} title="Level" />
+            <DataTableColumnFilter
+              title="Level"
+              options={data?.facets?.level ?? []}
+              selected={columnFilters.level ?? []}
+              onChange={(v) => setColumnFilter("level", v)}
+            />
+          </div>
         ),
         cell: ({ row }) => (
-          <div className="flex justify-center">
-            <Badge variant="outline" className="text-xs font-semibold">
-              L{row.original.hierarchyLevel} · {row.original.tier} ·{" "}
-              {row.original.roleTitle}
-            </Badge>
+          <div className="text-center font-mono text-xs text-slate-600 whitespace-nowrap">
+            L{row.original.hierarchyLevel}
           </div>
         ),
       },
       {
         accessorKey: "reportingToName",
         header: () => (
-          <div className="text-center text-xs font-semibold text-slate-700">
-            Reporting To & Team
+          <div className="flex items-center justify-center gap-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Reporting To
+            <DataTableColumnFilter
+              title="Reporting To"
+              options={data?.facets?.reportingTo ?? []}
+              selected={columnFilters.reportingTo ?? []}
+              onChange={(v) => setColumnFilter("reportingTo", v)}
+            />
           </div>
         ),
         cell: ({ row }) => (
-          <div className="text-center text-xs">
-            <p className="font-semibold text-slate-800">
-              {row.original.reportingToName
-                ? `Reports to: ${row.original.reportingToName}`
-                : "Top-Level"}
-            </p>
-            {row.original.teamName && (
-              <p className="text-[11px] text-blue-600 font-medium mt-0.5">
-                Team: {row.original.teamName}
-              </p>
+          <div className="text-center text-sm text-slate-800 whitespace-nowrap">
+            {row.original.reportingToName || (
+              <span className="text-slate-400">—</span>
             )}
-            {row.original.orgUnitName && (
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                {row.original.orgUnitName}
-              </p>
+          </div>
+        ),
+      },
+      {
+        accessorKey: "orgUnitName",
+        header: () => (
+          <div className="flex items-center justify-center gap-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Org Unit
+            <DataTableColumnFilter
+              title="Org Unit"
+              options={data?.facets?.orgUnit ?? []}
+              selected={columnFilters.orgUnit ?? []}
+              onChange={(v) => setColumnFilter("orgUnit", v)}
+            />
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-700 whitespace-nowrap">
+            {row.original.orgUnitName || (
+              <span className="text-slate-400">—</span>
+            )}
+          </div>
+        ),
+      },
+      {
+        accessorKey: "companyName",
+        header: () => (
+          <div className="flex items-center justify-center gap-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Company
+            <DataTableColumnFilter
+              title="Company"
+              options={data?.facets?.company ?? []}
+              selected={columnFilters.company ?? []}
+              onChange={(v) => setColumnFilter("company", v)}
+            />
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-800 whitespace-nowrap">
+            {row.original.companyName || (
+              <span className="text-slate-400">—</span>
             )}
           </div>
         ),
@@ -505,8 +745,14 @@ export default function MemberManagementPage() {
       {
         accessorKey: "isActive",
         header: () => (
-          <div className="text-center text-xs font-semibold text-slate-700">
+          <div className="flex items-center justify-center gap-1 text-xs font-semibold text-slate-700">
             Status
+            <DataTableColumnFilter
+              title="Status"
+              options={data?.facets?.status ?? []}
+              selected={columnFilters.status ?? []}
+              onChange={(v) => setColumnFilter("status", v)}
+            />
           </div>
         ),
         cell: ({ row }) => (
@@ -534,7 +780,7 @@ export default function MemberManagementPage() {
           />
         ),
         cell: ({ row }) => (
-          <div className="text-center text-xs text-slate-600">
+          <div className="text-center text-xs text-slate-600 whitespace-nowrap">
             {row.original.createdAt
               ? new Date(row.original.createdAt).toLocaleDateString("en-US", {
                   month: "short",
@@ -555,42 +801,50 @@ export default function MemberManagementPage() {
         cell: ({ row }) =>
           canProvision ? (
             <div className="flex items-center justify-center gap-1.5">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-7 w-7"
-                onClick={() => openEditModal(row.original)}
-                aria-label="Edit member"
+              <IconTooltip label="Edit member">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-7 w-7"
+                  onClick={() => openEditModal(row.original)}
+                  aria-label="Edit member"
+                >
+                  <Pencil className="h-3.5 w-3.5 text-slate-700" />
+                </Button>
+              </IconTooltip>
+              <IconTooltip
+                label={row.original.isActive ? "Suspend member" : "Activate member"}
               >
-                <Pencil className="h-3.5 w-3.5 text-slate-700" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-7 w-7"
-                onClick={() => toggleStatus(row.original)}
-                aria-label="Toggle status"
-              >
-                <Power
-                  className={
-                    row.original.isActive
-                      ? "h-3.5 w-3.5 text-amber-600"
-                      : "h-3.5 w-3.5 text-emerald-600"
-                  }
-                />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-7 w-7 text-red-600 hover:bg-red-50"
-                onClick={() => deleteMember(row.original)}
-                aria-label="Delete member"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-7 w-7"
+                  onClick={() => toggleStatus(row.original)}
+                  aria-label={row.original.isActive ? "Suspend member" : "Activate member"}
+                >
+                  <Power
+                    className={
+                      row.original.isActive
+                        ? "h-3.5 w-3.5 text-amber-600"
+                        : "h-3.5 w-3.5 text-emerald-600"
+                    }
+                  />
+                </Button>
+              </IconTooltip>
+              <IconTooltip label="Delete member">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-7 w-7 text-red-600 hover:bg-red-50"
+                  onClick={() => deleteMember(row.original)}
+                  aria-label="Delete member"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </IconTooltip>
             </div>
           ) : (
             <div className="text-center text-[11px] text-slate-400">
@@ -599,7 +853,7 @@ export default function MemberManagementPage() {
           ),
       },
     ],
-    [canProvision]
+    [canProvision, data?.facets, columnFilters, setPagination]
   );
 
   if (error) {
@@ -631,7 +885,40 @@ export default function MemberManagementPage() {
           </p>
         </div>
 
-        {canProvision && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {canProvision && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 gap-1.5 bg-white text-xs"
+              onClick={() => setIsImportOpen(true)}
+            >
+              <Upload className="h-4 w-4" />
+              Bulk Import
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 bg-white text-xs"
+            onClick={() => setExportFormat("excel")}
+            disabled={exporting}
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            Excel
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 bg-white text-xs"
+            onClick={() => setExportFormat("pdf")}
+            disabled={exporting}
+          >
+            <FileText className="h-4 w-4" />
+            PDF
+          </Button>
+
+          {canProvision && (
           <Dialog
             open={isCreateOpen}
             onOpenChange={(open) => {
@@ -774,8 +1061,7 @@ export default function MemberManagementPage() {
 
                     <div className="space-y-1">
                       <Label className="text-xs font-semibold">Password</Label>
-                      <Input
-                        type="password"
+                      <PasswordInput
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="Min 6 chars"
@@ -807,6 +1093,7 @@ export default function MemberManagementPage() {
             </DialogContent>
           </Dialog>
         )}
+        </div>
       </div>
 
       {/* View Switcher & Tier Filter */}
@@ -876,6 +1163,7 @@ export default function MemberManagementPage() {
           searchPlaceholder="Search name, email, Employee ID, team..."
           isLoading={isLoading}
           ariaLabel="Member management table"
+          allowAllRows
         />
       ) : (
         <div className="bg-slate-50/70 border border-slate-200/80 rounded-xl p-4">
@@ -999,8 +1287,7 @@ export default function MemberManagementPage() {
               <Label className="text-xs font-semibold">
                 New Password (Optional)
               </Label>
-              <Input
-                type="password"
+              <PasswordInput
                 value={editPassword}
                 onChange={(e) => setEditPassword(e.target.value)}
                 placeholder="Leave blank to keep existing"
@@ -1027,6 +1314,25 @@ export default function MemberManagementPage() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <ExportColumnsDialog
+        format={exportFormat}
+        onOpenChange={(open) => {
+          if (!open) setExportFormat(null);
+        }}
+        columns={EXPORT_COLUMNS}
+        storageKey="novacrm-members-export-columns"
+        busy={exporting}
+        onConfirm={handleExport}
+      />
+
+      <MemberImportDialog
+        open={isImportOpen}
+        onOpenChange={setIsImportOpen}
+        onImported={async () => {
+          await queryClient.invalidateQueries({ queryKey: ["members"] });
+        }}
+      />
     </div>
   );
 }

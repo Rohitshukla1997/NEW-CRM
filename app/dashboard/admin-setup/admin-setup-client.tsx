@@ -6,15 +6,19 @@ import type { ColumnDef } from "@tanstack/react-table";
 import { toast } from "sonner";
 import {
   Building2,
+  FileSpreadsheet,
+  FileText,
   Pencil,
   Plus,
   Power,
   ShieldAlert,
   Trash2,
+  Upload,
   UserCog,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import { Label } from "@/components/ui/label";
 import { IconTooltip } from "@/components/ui/icon-tooltip";
 import { PasswordRevealCell } from "@/components/ui/password-reveal-cell";
@@ -32,6 +36,13 @@ import { DataTableColumnHeader } from "@/components/ui/data-table-column-header"
 import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 import { useDataTable } from "@/hooks/use-data-table";
 import { DataTableColumnFilter } from "@/components/ui/data-table-column-filter";
+import { exportRowsToPdf } from "@/lib/crm/export-utils";
+import { exportRowsToExcel } from "@/lib/spreadsheet";
+import {
+  ExportColumnsDialog,
+  type ExportFormat,
+} from "@/components/ui/export-columns-dialog";
+import { AdminImportDialog } from "./admin-import-dialog";
 import type {
   AdminSetupFacets,
   AdminSetupFilters,
@@ -46,6 +57,46 @@ import {
 import { useSessionUser } from "@/components/providers/session-user-provider";
 
 type AdminUserRow = AdminSetupRow;
+
+const EXPORT_COLUMNS: {
+  key: string;
+  label: string;
+  defaultChecked?: boolean;
+  hint?: string;
+  value: (r: AdminUserRow) => string;
+}[] = [
+  { key: "name", label: "Admin Profile", value: (r) => r.name },
+  { key: "email", label: "Username", value: (r) => r.email },
+  {
+    key: "password",
+    label: "Password",
+    defaultChecked: false,
+    hint: "Plain-text login passwords. Keep the file safe.",
+    value: (r) => r.password ?? "Not stored",
+  },
+  {
+    key: "role",
+    label: "Role & Level",
+    value: (r) => `L${r.hierarchyLevel} · ${r.roleCode} · ${r.roleTitle}`,
+  },
+  { key: "department", label: "Department", value: (r) => r.department },
+  { key: "orgUnitName", label: "Org Structure", value: (r) => r.orgUnitName ?? "" },
+  { key: "companyName", label: "Company", value: (r) => r.companyName ?? "" },
+  { key: "directorName", label: "Director", value: (r) => r.directorName ?? "" },
+  { key: "isActive", label: "Status", value: (r) => (r.isActive ? "Active" : "Suspended") },
+  {
+    key: "createdAt",
+    label: "Created At",
+    value: (r) =>
+      r.createdAt
+        ? new Date(r.createdAt).toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          })
+        : "",
+  },
+];
 
 const CSUITE_ROLES = [
   { code: "COO", title: "Chief Operating Officer", dept: "OPERATIONS" },
@@ -113,6 +164,7 @@ export function AdminSetupClient({
   const [roleTitle, setRoleTitle] = useState("Chief Operating Officer");
   const [department, setDepartment] = useState("OPERATIONS");
   const [orgUnitId, setOrgUnitId] = useState("");
+  const [companyId, setCompanyId] = useState("");
 
   // Edit modal state
   const [editingRow, setEditingRow] = useState<AdminUserRow | null>(null);
@@ -126,6 +178,7 @@ export function AdminSetupClient({
   const [editDepartment, setEditDepartment] = useState("OPERATIONS");
   const [editOrgUnitId, setEditOrgUnitId] = useState("");
   const [editOrgUnitLabel, setEditOrgUnitLabel] = useState("");
+  const [editCompanyId, setEditCompanyId] = useState("");
   const [editPassword, setEditPassword] = useState("");
 
   // Infinite scroll dropdown search & labels
@@ -147,6 +200,10 @@ export function AdminSetupClient({
   const [quickName, setQuickName] = useState("");
   const [isSavingQuick, setIsSavingQuick] = useState(false);
 
+  const [isImportOpen, setIsImportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
+  const [exporting, setExporting] = useState(false);
+
   const {
     pagination,
     setPagination,
@@ -155,9 +212,11 @@ export function AdminSetupClient({
     search,
     setSearch,
     apiParams,
+    reportTotal,
   } = useDataTable({
     storageKey: "novacrm-admin-setup",
     initialPageSize: 10,
+    initialTotal: initialData.meta.total,
   });
 
   // Excel-style per-column filters, applied on the server across all pages.
@@ -196,7 +255,9 @@ export function AdminSetupClient({
         const err = (await res.json()) as { reason?: string; error?: string };
         throw new Error(err.reason ?? err.error ?? "Access denied");
       }
-      return (await res.json()) as AdminSetupListResult;
+      const json = (await res.json()) as AdminSetupListResult;
+      reportTotal(json.meta.total);
+      return json;
     },
   });
 
@@ -427,6 +488,24 @@ export function AdminSetupClient({
     }
   }, [actorLevel, me]);
 
+  const { data: companiesData } = useQuery({
+    queryKey: ["companies"],
+    queryFn: async () => {
+      const res = await fetch("/api/v1/companies");
+      if (!res.ok) return { data: [] };
+      return (await res.json()) as {
+        data: {
+          _id: string;
+          organizationName: string;
+          name: string;
+          code: string;
+          primaryCeo: { _id: string; name: string } | null;
+        }[];
+      };
+    },
+  });
+  const allCompanies = companiesData?.data ?? [];
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (actorLevel === 0 && !selectedDirectorId) {
@@ -445,7 +524,13 @@ export function AdminSetupClient({
         roleCode: tier === "CEO" ? "CEO" : roleCode,
         roleTitle: tier === "CEO" ? "Chief Executive Officer" : roleTitle,
         department: tier === "CEO" ? "GOVERNANCE" : department,
-        orgUnitId: tier === "CEO" ? null : orgUnitId || orgUnits[0]?._id || null,
+        orgUnitId:
+          orgUnitId ||
+          (tier === "CEO" || tier === "CSUITE"
+            ? organizationOptions[0]?.value
+            : orgUnits[0]?._id) ||
+          null,
+        companyId: companyId || null,
       }),
     });
 
@@ -462,10 +547,14 @@ export function AdminSetupClient({
     setSelectedOrgName("");
     setSelectedOrgUnitLabel("");
     setOrgUnitId("");
+    setCompanyId("");
     setName("");
     setEmail("");
     setPassword("");
-    await queryClient.invalidateQueries({ queryKey: ["admin-setup"] });
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["admin-setup"] }),
+      queryClient.invalidateQueries({ queryKey: ["companies"] }),
+    ]);
   };
 
   const openEditModal = (row: AdminUserRow) => {
@@ -479,6 +568,7 @@ export function AdminSetupClient({
     setEditRoleTitle(row.roleTitle);
     setEditDepartment(row.department);
     setEditOrgUnitId(row.orgUnitId ?? "");
+    setEditCompanyId(row.companyId ? String(row.companyId) : "");
     if (row.tier === "DEPARTMENT_HEAD" && row.orgUnitName?.includes(" — ")) {
       const [deptPart, orgPart] = row.orgUnitName.split(" — ");
       setEditSelectedOrgName(orgPart ?? "");
@@ -507,7 +597,13 @@ export function AdminSetupClient({
       roleCode: editTier === "CEO" ? "CEO" : editRoleCode,
       roleTitle: editTier === "CEO" ? "Chief Executive Officer" : editRoleTitle,
       department: editTier === "CEO" ? "GOVERNANCE" : editDepartment,
-      orgUnitId: editTier === "CEO" ? null : editOrgUnitId || null,
+      orgUnitId:
+        editOrgUnitId ||
+        (editTier === "CEO" || editTier === "CSUITE"
+          ? organizationOptions[0]?.value
+          : null) ||
+        null,
+      companyId: editCompanyId || null,
     };
     if (editPassword.trim().length >= 6) {
       body.newPassword = editPassword.trim();
@@ -528,6 +624,47 @@ export function AdminSetupClient({
     toast.success(`Updated ${editName}`);
     setEditingRow(null);
     await queryClient.invalidateQueries({ queryKey: ["admin-setup"] });
+  };
+
+  const handleExport = async (keys: string[], format: ExportFormat) => {
+    setExporting(true);
+    try {
+      const qs = new URLSearchParams({
+        export: "1",
+        ...(keys.includes("password") ? { includePasswords: "1" } : {}),
+        search: apiParams.search,
+        sort: apiParams.sort ?? "hierarchyLevel",
+        order: apiParams.order ?? "asc",
+      });
+      for (const [key, values] of Object.entries(columnFilters)) {
+        for (const value of values ?? []) qs.append(key, value);
+      }
+      const res = await fetch(`/api/v1/admin/setup?${qs.toString()}`);
+      if (!res.ok) {
+        const err = (await res.json()) as { reason?: string; error?: string };
+        toast.error(err.reason ?? err.error ?? "Export failed");
+        return;
+      }
+      const { data: all } = (await res.json()) as AdminSetupListResult;
+      if (all.length === 0) {
+        toast.error("No admin profiles to export");
+        return;
+      }
+      const cols = EXPORT_COLUMNS.filter((c) => keys.includes(c.key));
+      const headers = cols.map((c) => c.label);
+      const rows = all.map((r) => cols.map((c) => c.value(r)));
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (format === "excel") {
+        await exportRowsToExcel(`admin-setup-${stamp}.xlsx`, "AdminProfiles", headers, rows);
+      } else {
+        exportRowsToPdf("Admin Setup Profiles", `admin-setup-${stamp}.pdf`, headers, rows);
+      }
+      setExportFormat(null);
+    } catch {
+      toast.error("Export failed");
+    } finally {
+      setExporting(false);
+    }
   };
 
   const handleToggleStatus = async (row: AdminUserRow) => {
@@ -669,6 +806,27 @@ export function AdminSetupClient({
                 <span>{row.original.orgUnitName}</span>
               </p>
             ) : (
+              <span className="text-slate-400">—</span>
+            )}
+          </div>
+        ),
+      },
+      {
+        id: "company",
+        header: () => (
+          <div className="flex items-center justify-center gap-1 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Company
+            <DataTableColumnFilter
+              title="Company"
+              options={facets.company ?? []}
+              selected={columnFilters.company ?? []}
+              onChange={(v) => setColumnFilter("company", v)}
+            />
+          </div>
+        ),
+        cell: ({ row }) => (
+          <div className="text-center text-sm text-slate-800 whitespace-nowrap">
+            {row.original.companyName || (
               <span className="text-slate-400">—</span>
             )}
           </div>
@@ -827,21 +985,52 @@ export function AdminSetupClient({
           </p>
         </div>
 
-        <Dialog
-          open={isCreateOpen}
-          onOpenChange={(open) => {
-            setIsCreateOpen(open);
-            if (!open) setSelectedDirectorId("");
-          }}
-        >
-          <DialogTrigger
-            render={
-              <Button className="h-9 bg-[#1e2330] hover:bg-[#2a3142] text-white text-xs font-semibold rounded-lg self-start" />
-            }
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 bg-white text-xs"
+            onClick={() => setIsImportOpen(true)}
           >
-            <Plus className="mr-1.5 h-4 w-4" />
-            Create Admin Profile
-          </DialogTrigger>
+            <Upload className="h-4 w-4" />
+            Bulk Import
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 bg-white text-xs"
+            onClick={() => setExportFormat("excel")}
+            disabled={exporting}
+          >
+            <FileSpreadsheet className="h-4 w-4" />
+            Excel
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-9 gap-1.5 bg-white text-xs"
+            onClick={() => setExportFormat("pdf")}
+            disabled={exporting}
+          >
+            <FileText className="h-4 w-4" />
+            PDF
+          </Button>
+
+          <Dialog
+            open={isCreateOpen}
+            onOpenChange={(open) => {
+              setIsCreateOpen(open);
+              if (!open) setSelectedDirectorId("");
+            }}
+          >
+            <DialogTrigger
+              render={
+                <Button className="h-9 bg-[#1e2330] hover:bg-[#2a3142] text-white text-xs font-semibold rounded-lg self-start" />
+              }
+            >
+              <Plus className="mr-1.5 h-4 w-4" />
+              Create Admin Profile
+            </DialogTrigger>
 
           <DialogContent className="rounded-2xl shadow-2xl border-slate-100 sm:max-w-lg bg-white">
             <DialogHeader>
@@ -918,8 +1107,7 @@ export function AdminSetupClient({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs font-semibold">Password</Label>
-                  <Input
-                    type="password"
+                  <PasswordInput
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Min 6 characters"
@@ -997,7 +1185,7 @@ export function AdminSetupClient({
                 </div>
               )}
 
-              {tier === "CSUITE" && (() => {
+              {(tier === "CEO" || tier === "CSUITE") && (() => {
                 const activeOrgId = orgUnitId || organizationOptions[0]?.value || "";
                 const fallbackLabel =
                   selectedOrgUnitLabel ||
@@ -1029,6 +1217,32 @@ export function AdminSetupClient({
                       createNewLabel="Create Organization"
                       dropUp
                     />
+                    {allCompanies.length > 0 && (
+                      <div className="space-y-1 pt-2">
+                        <Label className="text-xs font-semibold">
+                          Company {tier === "CEO" ? "(Assign Primary CEO)" : "(Optional)"}
+                        </Label>
+                        <select
+                          value={companyId}
+                          onChange={(e) => setCompanyId(e.target.value)}
+                          className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+                        >
+                          <option value="">Organization-wide (No company)</option>
+                          {allCompanies
+                            .filter((c) => !selectedOrgName || c.organizationName === selectedOrgName)
+                            .map((c) => {
+                              const hasOtherCeo = tier === "CEO" && Boolean(c.primaryCeo);
+                              return (
+                                <option key={c._id} value={c._id} disabled={hasOtherCeo}>
+                                  {c.name}
+                                  {c.code ? ` (${c.code})` : ""}
+                                  {hasOtherCeo ? ` — CEO: ${c.primaryCeo?.name}` : ""}
+                                </option>
+                              );
+                            })}
+                        </select>
+                      </div>
+                    )}
                   </div>
                 );
               })()}
@@ -1038,55 +1252,81 @@ export function AdminSetupClient({
                   selectedOrgName || (actorLevel === 3 ? me?.orgUnitName ?? "" : "");
                 const selectedOrgOptionValue =
                   organizationOptions.find((o) => o.label === currentOrgName)?.value || "";
+                const orgCompanies = allCompanies.filter(
+                  (c) => !currentOrgName || c.organizationName === currentOrgName
+                );
                 return (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-1">
-                      <Label className="text-xs font-semibold">
-                        Organization (Required)
-                      </Label>
-                      <InfiniteScrollSelect
-                        value={selectedOrgOptionValue}
-                        disabled={actorLevel === 3 && Boolean(me?.orgUnitName)}
-                        onChange={(_val, lbl) => {
-                          if (lbl) setSelectedOrgName(lbl);
-                          setOrgUnitId("");
-                          setSelectedOrgUnitLabel("");
-                        }}
-                        placeholder="Select Organization..."
-                        onSearchChange={setOrgListSearch}
-                        options={organizationOptions}
-                        isLoading={isLoadingOrgs}
-                        hasNextPage={hasNextOrgs}
-                        isFetchingNextPage={isFetchingNextOrgs}
-                        fetchNextPage={fetchNextOrgs}
-                        selectedLabel={currentOrgName}
-                        onCreateNew={
-                          actorLevel === 3
-                            ? undefined
-                            : () => openQuickCreate("ORG_UNIT", "create")
-                        }
-                        createNewLabel="Create Organization"
-                        dropUp
-                      />
-                    </div>
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">
+                          Organization (Required)
+                        </Label>
+                        <InfiniteScrollSelect
+                          value={selectedOrgOptionValue}
+                          disabled={actorLevel === 3 && Boolean(me?.orgUnitName)}
+                          onChange={(_val, lbl) => {
+                            if (lbl) setSelectedOrgName(lbl);
+                            setCompanyId("");
+                            setOrgUnitId("");
+                            setSelectedOrgUnitLabel("");
+                          }}
+                          placeholder="Select Organization..."
+                          onSearchChange={setOrgListSearch}
+                          options={organizationOptions}
+                          isLoading={isLoadingOrgs}
+                          hasNextPage={hasNextOrgs}
+                          isFetchingNextPage={isFetchingNextOrgs}
+                          fetchNextPage={fetchNextOrgs}
+                          selectedLabel={currentOrgName}
+                          onCreateNew={
+                            actorLevel === 3
+                              ? undefined
+                              : () => openQuickCreate("ORG_UNIT", "create")
+                          }
+                          createNewLabel="Create Organization"
+                          dropUp
+                        />
+                      </div>
 
-                    <div className="space-y-1">
-                      <Label className="text-xs font-semibold">
-                        Department (Required)
-                      </Label>
-                      <InfiniteScrollSelect
-                        value={orgUnitId}
-                        disabled={!currentOrgName}
-                        onChange={(val, lbl) => {
-                          setOrgUnitId(val);
-                          if (lbl) setSelectedOrgUnitLabel(lbl);
-                        }}
-                        placeholder={
-                          currentOrgName
-                            ? "Select Department..."
-                            : "Select Organization first"
-                        }
-                        onSearchChange={setOrgUnitSearch}
+                      {orgCompanies.length > 0 && (
+                        <div className="space-y-1">
+                          <Label className="text-xs font-semibold">
+                            Company (Optional)
+                          </Label>
+                          <select
+                            value={companyId}
+                            onChange={(e) => setCompanyId(e.target.value)}
+                            className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+                          >
+                            <option value="">Organization-level (No company)</option>
+                            {orgCompanies.map((c) => (
+                              <option key={c._id} value={c._id}>
+                                {c.name}
+                                {c.code ? ` (${c.code})` : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">
+                          Department (Required)
+                        </Label>
+                        <InfiniteScrollSelect
+                          value={orgUnitId}
+                          disabled={!currentOrgName}
+                          onChange={(val, lbl) => {
+                            setOrgUnitId(val);
+                            if (lbl) setSelectedOrgUnitLabel(lbl);
+                          }}
+                          placeholder={
+                            currentOrgName
+                              ? "Select Department..."
+                              : "Select Organization first"
+                          }
+                          onSearchChange={setOrgUnitSearch}
                         options={orgUnitOptions}
                         isLoading={isLoadingOrgUnits}
                         hasNextPage={hasNextOrgUnits}
@@ -1106,6 +1346,7 @@ export function AdminSetupClient({
                         createNewLabel="Create Department"
                         dropUp
                       />
+                      </div>
                     </div>
                   </div>
                 );
@@ -1132,6 +1373,7 @@ export function AdminSetupClient({
             </form>
           </DialogContent>
         </Dialog>
+        </div>
       </div>
 
       {/* Server-Side Paginated DataTable */}
@@ -1149,8 +1391,30 @@ export function AdminSetupClient({
         searchPlaceholder="Search CEO, C-Suite, Dept Head, Org Unit..."
         isLoading={isLoading}
         ariaLabel="Admin setup table"
-        bordered
         storageKey="novacrm-admin-setup"
+        allowAllRows
+      />
+
+      <ExportColumnsDialog
+        format={exportFormat}
+        onOpenChange={(open) => {
+          if (!open) setExportFormat(null);
+        }}
+        columns={EXPORT_COLUMNS}
+        storageKey="novacrm-admin-setup-export-columns"
+        busy={exporting}
+        onConfirm={handleExport}
+      />
+
+      <AdminImportDialog
+        open={isImportOpen}
+        onOpenChange={setIsImportOpen}
+        onImported={async () => {
+          await Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["admin-setup"] }),
+            queryClient.invalidateQueries({ queryKey: ["companies"] }),
+          ]);
+        }}
       />
 
       {/* Edit Modal */}
@@ -1240,8 +1504,7 @@ export function AdminSetupClient({
                 <Label className="text-xs font-semibold">
                   New Password (Optional)
                 </Label>
-                <Input
-                  type="password"
+                <PasswordInput
                   value={editPassword}
                   onChange={(e) => setEditPassword(e.target.value)}
                   placeholder="Leave blank to keep existing"
@@ -1287,7 +1550,7 @@ export function AdminSetupClient({
               </div>
             )}
 
-            {editTier === "CSUITE" && (() => {
+            {(editTier === "CEO" || editTier === "CSUITE") && (() => {
               const activeEditOrgId = editOrgUnitId || organizationOptions[0]?.value || "";
               const fallbackEditLabel =
                 editOrgUnitLabel ||
@@ -1319,6 +1582,39 @@ export function AdminSetupClient({
                     createNewLabel="Create Organization"
                     dropUp
                   />
+                  {allCompanies.length > 0 && (
+                    <div className="space-y-1 pt-2">
+                      <Label className="text-xs font-semibold">
+                        Company {editTier === "CEO" ? "(Assign Primary CEO)" : "(Optional)"}
+                      </Label>
+                      <select
+                        value={editCompanyId}
+                        onChange={(e) => setEditCompanyId(e.target.value)}
+                        className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+                      >
+                        <option value="">Organization-wide (No company)</option>
+                        {allCompanies
+                          .filter(
+                            (c) =>
+                              !editSelectedOrgName ||
+                              c.organizationName === editSelectedOrgName
+                          )
+                          .map((c) => {
+                            const hasOtherCeo =
+                              editTier === "CEO" &&
+                              Boolean(c.primaryCeo) &&
+                              c.primaryCeo?._id !== editingRow?._id;
+                            return (
+                              <option key={c._id} value={c._id} disabled={hasOtherCeo}>
+                                {c.name}
+                                {c.code ? ` (${c.code})` : ""}
+                                {hasOtherCeo ? ` — CEO: ${c.primaryCeo?.name}` : ""}
+                              </option>
+                            );
+                          })}
+                      </select>
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -1328,39 +1624,65 @@ export function AdminSetupClient({
                 editSelectedOrgName || (actorLevel === 3 ? me?.orgUnitName ?? "" : "");
               const selectedEditOrgOptionValue =
                 organizationOptions.find((o) => o.label === currentEditOrgName)?.value || "";
+              const editOrgCompanies = allCompanies.filter(
+                (c) => !currentEditOrgName || c.organizationName === currentEditOrgName
+              );
               return (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="space-y-1">
-                    <Label className="text-xs font-semibold">
-                      Organization (Required)
-                    </Label>
-                    <InfiniteScrollSelect
-                      value={selectedEditOrgOptionValue}
-                      disabled={actorLevel === 3 && Boolean(me?.orgUnitName)}
-                      onChange={(_val, lbl) => {
-                        if (lbl) setEditSelectedOrgName(lbl);
-                        setEditOrgUnitId("");
-                        setEditOrgUnitLabel("");
-                      }}
-                      placeholder="Select Organization..."
-                      onSearchChange={setOrgListSearch}
-                      options={organizationOptions}
-                      isLoading={isLoadingOrgs}
-                      hasNextPage={hasNextOrgs}
-                      isFetchingNextPage={isFetchingNextOrgs}
-                      fetchNextPage={fetchNextOrgs}
-                      selectedLabel={currentEditOrgName}
-                      onCreateNew={
-                        actorLevel === 3
-                          ? undefined
-                          : () => openQuickCreate("ORG_UNIT", "edit")
-                      }
-                      createNewLabel="Create Organization"
-                      dropUp
-                    />
-                  </div>
+                <div className="space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-xs font-semibold">
+                        Organization (Required)
+                      </Label>
+                      <InfiniteScrollSelect
+                        value={selectedEditOrgOptionValue}
+                        disabled={actorLevel === 3 && Boolean(me?.orgUnitName)}
+                        onChange={(_val, lbl) => {
+                          if (lbl) setEditSelectedOrgName(lbl);
+                          setEditCompanyId("");
+                          setEditOrgUnitId("");
+                          setEditOrgUnitLabel("");
+                        }}
+                        placeholder="Select Organization..."
+                        onSearchChange={setOrgListSearch}
+                        options={organizationOptions}
+                        isLoading={isLoadingOrgs}
+                        hasNextPage={hasNextOrgs}
+                        isFetchingNextPage={isFetchingNextOrgs}
+                        fetchNextPage={fetchNextOrgs}
+                        selectedLabel={currentEditOrgName}
+                        onCreateNew={
+                          actorLevel === 3
+                            ? undefined
+                            : () => openQuickCreate("ORG_UNIT", "edit")
+                        }
+                        createNewLabel="Create Organization"
+                        dropUp
+                      />
+                    </div>
 
-                  <div className="space-y-1">
+                    {editOrgCompanies.length > 0 && (
+                      <div className="space-y-1">
+                        <Label className="text-xs font-semibold">
+                          Company (Optional)
+                        </Label>
+                        <select
+                          value={editCompanyId}
+                          onChange={(e) => setEditCompanyId(e.target.value)}
+                          className="flex h-9 w-full rounded-md border border-slate-200 bg-white px-3 py-1 text-sm text-slate-900 shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400"
+                        >
+                          <option value="">Organization-level (No company)</option>
+                          {editOrgCompanies.map((c) => (
+                            <option key={c._id} value={c._id}>
+                              {c.name}
+                              {c.code ? ` (${c.code})` : ""}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
                     <Label className="text-xs font-semibold">
                       Department (Required)
                     </Label>
@@ -1396,6 +1718,7 @@ export function AdminSetupClient({
                       createNewLabel="Create Department"
                       dropUp
                     />
+                    </div>
                   </div>
                 </div>
               );

@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
+import { getCompanyModel } from "@/models/Company";
 import { getOrgUnitModel } from "@/models/OrgUnit";
 import { guardApiRoute } from "@/lib/auth/policy";
 import {
@@ -37,6 +38,7 @@ const CreateAdminSchema = z.object({
   roleTitle: z.string().min(2),
   department: z.string().min(2).transform((v) => v.toUpperCase().trim()),
   orgUnitId: z.string().optional().nullable(),
+  companyId: z.string().optional().nullable(),
   managerId: z.string().optional().nullable(),
   directorId: z.string().optional().nullable(),
 });
@@ -50,6 +52,7 @@ const PatchAdminSchema = z.object({
   roleTitle: z.string().min(2).optional(),
   department: z.string().min(2).transform((v) => v.toUpperCase().trim()).optional(),
   orgUnitId: z.string().optional().nullable(),
+  companyId: z.string().optional().nullable(),
   managerId: z.string().optional().nullable(),
   directorId: z.string().optional().nullable(),
   isActive: z.boolean().optional(),
@@ -360,6 +363,10 @@ export async function GET(req: NextRequest) {
 
   const result = await listAdminProfiles({
     actor: guard.user,
+    all: searchParams.get("export") === "1",
+    includePasswords:
+      searchParams.get("export") === "1" &&
+      searchParams.get("includePasswords") === "1",
     page: Number(searchParams.get("page") ?? 1),
     limit: Number(searchParams.get("limit") ?? 10),
     search: searchParams.get("search") ?? "",
@@ -370,6 +377,7 @@ export async function GET(req: NextRequest) {
       role: searchParams.getAll("role"),
       department: searchParams.getAll("department"),
       orgUnit: searchParams.getAll("orgUnit"),
+      company: searchParams.getAll("company"),
       director: searchParams.getAll("director"),
       status: searchParams
         .getAll("status")
@@ -388,6 +396,11 @@ export async function POST(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const body = await req.json();
+
+  if (body?.kind === "bulk_import") {
+    return bulkImportAdmins(body, guard.user);
+  }
+
   const parsed = CreateAdminSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -420,8 +433,63 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Email already exists" }, { status: 409 });
   }
 
+  const Company = getCompanyModel(conn);
   let orgUnitName = "";
   let resolvedDepartment = parsed.data.department;
+  let resolvedCompanyId: Types.ObjectId | null = null;
+  let resolvedCompanyName = "";
+
+  if (parsed.data.companyId) {
+    const company = await Company.findOne({
+      _id: parsed.data.companyId,
+      tenantId: guard.user.tenantId,
+    }).lean();
+    if (!company) {
+      return NextResponse.json({ error: "Selected company not found" }, { status: 400 });
+    }
+    resolvedCompanyId = company._id;
+    resolvedCompanyName = company.name;
+    if (!orgUnitName) orgUnitName = company.organizationName;
+  }
+
+  // Enforce L2/L3 company isolation
+  if ((guard.user.hierarchyLevel === 2 || guard.user.hierarchyLevel === 3) && guard.user.companyId) {
+    if (resolvedCompanyId && String(resolvedCompanyId) !== guard.user.companyId) {
+      return NextResponse.json(
+        { error: "Forbidden", reason: "You can only create profiles within your assigned company" },
+        { status: 403 }
+      );
+    }
+    const actorCompany = await Company.findOne({
+      _id: guard.user.companyId,
+      tenantId: guard.user.tenantId,
+    }).lean();
+    if (actorCompany) {
+      resolvedCompanyId = actorCompany._id;
+      resolvedCompanyName = actorCompany.name;
+    }
+  }
+
+  // Enforce: a company can have at most ONE primary CEO (L2)
+  if (parsed.data.tier === "CEO" && resolvedCompanyId) {
+    const existingCeo = await User.findOne({
+      tenantId: guard.user.tenantId,
+      hierarchyLevel: 2,
+      companyId: resolvedCompanyId,
+      isActive: true,
+    })
+      .select("_id name")
+      .lean();
+    if (existingCeo) {
+      return NextResponse.json(
+        {
+          error: `Company "${resolvedCompanyName}" already has a primary CEO (${existingCeo.name}). Edit or reassign the existing CEO first.`,
+        },
+        { status: 409 }
+      );
+    }
+  }
+
   if (parsed.data.orgUnitId) {
     const unit = await OrgUnit.findOne({
       _id: parsed.data.orgUnitId,
@@ -430,14 +498,26 @@ export async function POST(req: NextRequest) {
     if (!unit) {
       return NextResponse.json({ error: "Selected OrgUnit not found" }, { status: 400 });
     }
-    if (parsed.data.tier === "CSUITE") {
+    if (parsed.data.tier === "CEO" || parsed.data.tier === "CSUITE") {
       orgUnitName = unit.organizationName || unit.name;
-      resolvedDepartment = orgUnitName.toUpperCase().trim();
+      if (parsed.data.tier === "CSUITE") {
+        resolvedDepartment = orgUnitName.toUpperCase().trim();
+      }
     } else {
       orgUnitName = unit.organizationName
         ? `${unit.name} — ${unit.organizationName}`
         : unit.name;
       resolvedDepartment = unit.name.toUpperCase().trim();
+      // Inherit company from the selected department, or link the department if unassigned
+      if (unit.companyId) {
+        resolvedCompanyId = unit.companyId;
+        resolvedCompanyName = unit.companyName ?? "";
+      } else if (resolvedCompanyId) {
+        await OrgUnit.updateOne(
+          { _id: unit._id, tenantId: guard.user.tenantId },
+          { $set: { companyId: resolvedCompanyId, companyName: resolvedCompanyName } }
+        );
+      }
     }
   }
 
@@ -503,11 +583,21 @@ export async function POST(req: NextRequest) {
     hierarchyLevel: targetLevel,
     orgUnitId: parsed.data.orgUnitId || null,
     orgUnitName,
+    companyId: resolvedCompanyId,
+    companyName: resolvedCompanyName,
     managerId: resolvedManagerId,
     allowedModules: getModulesForTier(parsed.data.tier, resolvedDepartment as DepartmentCode),
     createdBy: guard.user.id,
     isActive: true,
   });
+
+  // Sync Company.primaryCeoId when creating a company's primary CEO
+  if (parsed.data.tier === "CEO" && resolvedCompanyId) {
+    await Company.updateOne(
+      { _id: resolvedCompanyId, tenantId: guard.user.tenantId },
+      { $set: { primaryCeoId: created._id } }
+    );
+  }
 
   return NextResponse.json(
     {
@@ -520,6 +610,8 @@ export async function POST(req: NextRequest) {
         department: created.department,
         hierarchyLevel: created.hierarchyLevel,
         orgUnitName: created.orgUnitName,
+        companyId: created.companyId ? String(created.companyId) : null,
+        companyName: created.companyName ?? "",
       },
     },
     { status: 201 }
@@ -606,6 +698,43 @@ export async function PATCH(req: NextRequest) {
     updates.passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
     updates.passwordEncrypted = encryptSecret(parsed.data.newPassword);
   }
+  const Company = getCompanyModel(conn);
+  if (parsed.data.companyId !== undefined) {
+    if (parsed.data.companyId) {
+      const company = await Company.findOne({
+        _id: parsed.data.companyId,
+        tenantId: guard.user.tenantId,
+      }).lean();
+      if (!company) {
+        return NextResponse.json({ error: "Selected company not found" }, { status: 400 });
+      }
+      if (nextTier === "CEO") {
+        const conflictCeo = await User.findOne({
+          _id: { $ne: existing._id },
+          tenantId: guard.user.tenantId,
+          hierarchyLevel: 2,
+          companyId: company._id,
+          isActive: true,
+        })
+          .select("_id name")
+          .lean();
+        if (conflictCeo) {
+          return NextResponse.json(
+            {
+              error: `Company "${company.name}" already has a primary CEO (${conflictCeo.name}).`,
+            },
+            { status: 409 }
+          );
+        }
+      }
+      updates.companyId = company._id;
+      updates.companyName = company.name;
+    } else {
+      updates.companyId = null;
+      updates.companyName = "";
+    }
+  }
+
   if (parsed.data.orgUnitId !== undefined) {
     if (parsed.data.orgUnitId) {
       const unit = await OrgUnit.findOne({
@@ -616,14 +745,30 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Selected OrgUnit not found" }, { status: 400 });
       }
       updates.orgUnitId = unit._id;
-      if (nextTier === "CSUITE") {
+      if (nextTier === "CEO" || nextTier === "CSUITE") {
         updates.orgUnitName = unit.organizationName || unit.name;
-        updates.department = String(updates.orgUnitName).toUpperCase().trim();
+        if (nextTier === "CSUITE") {
+          updates.department = String(updates.orgUnitName).toUpperCase().trim();
+        }
       } else {
         updates.orgUnitName = unit.organizationName
           ? `${unit.name} — ${unit.organizationName}`
           : unit.name;
         updates.department = unit.name.toUpperCase().trim();
+        if (parsed.data.companyId === undefined) {
+          updates.companyId = unit.companyId ?? null;
+          updates.companyName = unit.companyName ?? "";
+        } else if (updates.companyId && !unit.companyId) {
+          await OrgUnit.updateOne(
+            { _id: unit._id, tenantId: guard.user.tenantId },
+            {
+              $set: {
+                companyId: updates.companyId,
+                companyName: String(updates.companyName ?? ""),
+              },
+            }
+          );
+        }
       }
     } else {
       updates.orgUnitId = null;
@@ -637,6 +782,64 @@ export async function PATCH(req: NextRequest) {
     { $set: updates },
     { returnDocument: "after" }
   ).select("-passwordHash");
+
+  // Keep Company.primaryCeoId synchronized on CEO updates/reassignments
+  if (existing.companyId && String(existing.companyId) !== String(updated?.companyId ?? "")) {
+    await Company.updateOne(
+      { _id: existing.companyId, tenantId: guard.user.tenantId, primaryCeoId: existing._id },
+      { $set: { primaryCeoId: null } }
+    );
+  }
+  if (updated && nextTier === "CEO" && updated.companyId) {
+    await Company.updateOne(
+      { _id: updated.companyId, tenantId: guard.user.tenantId },
+      { $set: { primaryCeoId: updated._id } }
+    );
+  }
+
+  // Cascade companyId/companyName down to existing L5–L7 reporting descendants when an L4's company changes
+  const prevCompanyStr = existing.companyId ? String(existing.companyId) : "";
+  const nextCompanyStr = updated?.companyId ? String(updated.companyId) : "";
+  if (updated && nextTier === "DEPARTMENT_HEAD" && prevCompanyStr !== nextCompanyStr) {
+    const allSubordinates = await User.find({
+      tenantId: guard.user.tenantId,
+      hierarchyLevel: { $in: [5, 6, 7] },
+    })
+      .select("_id managerId")
+      .lean();
+    const childrenByManager = new Map<string, Types.ObjectId[]>();
+    for (const sub of allSubordinates) {
+      const mid = sub.managerId ? String(sub.managerId) : "";
+      if (!mid) continue;
+      const list = childrenByManager.get(mid) ?? [];
+      list.push(sub._id);
+      childrenByManager.set(mid, list);
+    }
+    const descendantIds: Types.ObjectId[] = [];
+    const queue = [String(updated._id)];
+    const visited = new Set(queue);
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const childId of childrenByManager.get(curr) ?? []) {
+        const cid = String(childId);
+        if (visited.has(cid)) continue;
+        visited.add(cid);
+        descendantIds.push(childId);
+        queue.push(cid);
+      }
+    }
+    if (descendantIds.length > 0) {
+      await User.updateMany(
+        { _id: { $in: descendantIds }, tenantId: guard.user.tenantId },
+        {
+          $set: {
+            companyId: updated.companyId ?? null,
+            companyName: updated.companyName ?? "",
+          },
+        }
+      );
+    }
+  }
 
   return NextResponse.json({ data: updated });
 }
@@ -671,5 +874,314 @@ export async function DELETE(req: NextRequest) {
   }
 
   await User.deleteOne({ _id: id, tenantId: guard.user.tenantId });
+  if (existing.companyId && existing.hierarchyLevel === 2) {
+    const Company = getCompanyModel(conn);
+    await Company.updateOne(
+      { _id: existing.companyId, tenantId: guard.user.tenantId, primaryCeoId: existing._id },
+      { $set: { primaryCeoId: null } }
+    );
+  }
   return NextResponse.json({ ok: true, deletedId: id });
+}
+
+const BULK_IMPORT_MAX_ROWS = 200;
+
+const BulkImportRowSchema = z.object({
+  name: z.string().min(2).trim(),
+  email: z.string().email(),
+  password: z.string().min(6),
+  tier: z.enum(["CEO", "CSUITE", "DEPARTMENT_HEAD"]),
+  roleCode: z.string().min(2).optional(),
+  roleTitle: z.string().min(2).optional(),
+  department: z.string().min(1).optional(),
+  organizationName: z.string().trim().optional(),
+  companyName: z.string().trim().optional(),
+  directorEmail: z.string().trim().optional(),
+});
+
+const BulkImportAdminsSchema = z.object({
+  kind: z.literal("bulk_import"),
+  rows: z
+    .array(z.unknown())
+    .min(1, "No rows to import")
+    .max(BULK_IMPORT_MAX_ROWS, `At most ${BULK_IMPORT_MAX_ROWS} rows per import`),
+});
+
+type BulkAdminRowResult = {
+  row: number;
+  email: string;
+  status: "created" | "skipped" | "failed";
+  reason?: string;
+};
+
+async function bulkImportAdmins(
+  body: unknown,
+  actor: {
+    id: string;
+    tenantId: string;
+    hierarchyLevel: number;
+    department: string;
+    orgUnitName?: string;
+    companyId?: string;
+  }
+) {
+  const parsed = BulkImportAdminsSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid import payload" },
+      { status: 400 }
+    );
+  }
+
+  const conn = await getCoreConnection();
+  const User = getUserModel(conn);
+  const OrgUnit = getOrgUnitModel(conn);
+  const Company = getCompanyModel(conn);
+
+  const [orgUnits, companies, directors] = await Promise.all([
+    OrgUnit.find({ tenantId: actor.tenantId, isActive: true }).lean(),
+    Company.find({ tenantId: actor.tenantId, isActive: true }).lean(),
+    User.find({ tenantId: actor.tenantId, hierarchyLevel: 1, isActive: true })
+      .select("_id name email orgUnitName")
+      .lean(),
+  ]);
+
+  const directorByEmail = new Map(
+    directors.map((d) => [d.email.toLowerCase(), d])
+  );
+  const directorByOrg = new Map(
+    directors
+      .filter((d) => d.orgUnitName)
+      .map((d) => [d.orgUnitName!.toLowerCase(), d])
+  );
+
+  const results: BulkAdminRowResult[] = [];
+  const valid: { row: number; data: z.infer<typeof BulkImportRowSchema> }[] = [];
+  const seen = new Set<string>();
+
+  parsed.data.rows.forEach((raw, i) => {
+    const row = i + 1;
+    const rawEmail =
+      raw && typeof raw === "object" && "email" in raw ? String(raw.email ?? "") : "";
+    const rowParsed = BulkImportRowSchema.safeParse(raw);
+    if (!rowParsed.success) {
+      const issue = rowParsed.error.issues[0];
+      results.push({
+        row,
+        email: rawEmail,
+        status: "failed",
+        reason: issue ? `${issue.path.join(".") || "row"}: ${issue.message}` : "Invalid row",
+      });
+      return;
+    }
+    const email = rowParsed.data.email.toLowerCase().trim();
+    if (seen.has(email)) {
+      results.push({ row, email, status: "skipped", reason: "Duplicate email in file" });
+      return;
+    }
+    seen.add(email);
+    valid.push({ row, data: { ...rowParsed.data, email } });
+  });
+
+  const existingUsers = await User.find({
+    email: { $in: valid.map((v) => v.data.email) },
+  })
+    .select("email")
+    .lean();
+  const existingEmails = new Set(existingUsers.map((u) => u.email));
+
+  // Track CEOs assigned per company within this import batch too
+  const existingCeos = await User.find({
+    tenantId: actor.tenantId,
+    hierarchyLevel: 2,
+    companyId: { $ne: null },
+    isActive: true,
+  })
+    .select("companyId name")
+    .lean();
+  const ceoTakenByCompany = new Map<string, string>(
+    existingCeos.map((c) => [String(c.companyId), c.name])
+  );
+
+  for (const { row, data } of valid) {
+    if (existingEmails.has(data.email)) {
+      results.push({
+        row,
+        email: data.email,
+        status: "skipped",
+        reason: "An account with this email already exists",
+      });
+      continue;
+    }
+
+    const targetLevel = tierToLevel(data.tier);
+    const defaultRoleCode =
+      data.tier === "CEO"
+        ? "CEO"
+        : data.tier === "CSUITE"
+          ? "COO"
+          : "DEPT_HEAD";
+    const defaultRoleTitle =
+      data.tier === "CEO"
+        ? "Chief Executive Officer"
+        : data.tier === "CSUITE"
+          ? "Chief Operating Officer"
+          : "Department Head";
+
+    const roleCode = (data.roleCode?.trim() || defaultRoleCode).toUpperCase();
+    const roleTitle = data.roleTitle?.trim() || defaultRoleTitle;
+    const rawOrgName = data.organizationName?.trim() || actor.orgUnitName || "";
+    const rawCompanyName = data.companyName?.trim() || "";
+    let resolvedDept = (data.department?.trim() || (data.tier === "CEO" ? "GOVERNANCE" : "OPERATIONS")).toUpperCase();
+
+    const check = canActorManageTarget(actor, targetLevel, resolvedDept);
+    if (!check.ok) {
+      results.push({ row, email: data.email, status: "failed", reason: check.reason });
+      continue;
+    }
+
+    // Resolve Company (optional)
+    let resolvedCompanyId: Types.ObjectId | null = null;
+    let resolvedCompanyName = "";
+    if (rawCompanyName) {
+      const matchedCompany = companies.find(
+        (c) =>
+          c.name.toLowerCase() === rawCompanyName.toLowerCase() &&
+          (!rawOrgName || c.organizationName.toLowerCase() === rawOrgName.toLowerCase())
+      );
+      if (!matchedCompany) {
+        results.push({
+          row,
+          email: data.email,
+          status: "failed",
+          reason: `Company "${rawCompanyName}" not found`,
+        });
+        continue;
+      }
+      resolvedCompanyId = matchedCompany._id;
+      resolvedCompanyName = matchedCompany.name;
+    }
+
+    // Enforce one primary CEO per company
+    if (data.tier === "CEO" && resolvedCompanyId) {
+      const takenBy = ceoTakenByCompany.get(String(resolvedCompanyId));
+      if (takenBy) {
+        results.push({
+          row,
+          email: data.email,
+          status: "failed",
+          reason: `Company "${resolvedCompanyName}" already has a primary CEO (${takenBy})`,
+        });
+        continue;
+      }
+    }
+
+    // Resolve OrgUnit
+    let orgUnitId: Types.ObjectId | null = null;
+    let orgUnitName = rawOrgName;
+    if (data.tier === "DEPARTMENT_HEAD") {
+      const matchedUnit = orgUnits.find(
+        (u) =>
+          u.name.toLowerCase() === (data.department?.trim() || "").toLowerCase() &&
+          (!rawOrgName || u.organizationName.toLowerCase() === rawOrgName.toLowerCase()) &&
+          (!resolvedCompanyId ||
+            !u.companyId ||
+            String(u.companyId) === String(resolvedCompanyId))
+      );
+      if (matchedUnit) {
+        orgUnitId = matchedUnit._id;
+        orgUnitName = matchedUnit.organizationName
+          ? `${matchedUnit.name} — ${matchedUnit.organizationName}`
+          : matchedUnit.name;
+        resolvedDept = matchedUnit.name.toUpperCase().trim();
+        if (matchedUnit.companyId && !resolvedCompanyId) {
+          resolvedCompanyId = matchedUnit.companyId;
+          resolvedCompanyName = matchedUnit.companyName ?? "";
+        } else if (resolvedCompanyId && !matchedUnit.companyId) {
+          await OrgUnit.updateOne(
+            { _id: matchedUnit._id, tenantId: actor.tenantId },
+            { $set: { companyId: resolvedCompanyId, companyName: resolvedCompanyName } }
+          );
+        }
+      } else if (data.department?.trim() && rawOrgName) {
+        orgUnitName = `${data.department.trim()} — ${rawOrgName}`;
+      }
+    } else if (rawOrgName) {
+      const firstOrgUnit = orgUnits.find(
+        (u) => u.organizationName.toLowerCase() === rawOrgName.toLowerCase()
+      );
+      if (firstOrgUnit) {
+        orgUnitId = firstOrgUnit._id;
+        orgUnitName = firstOrgUnit.organizationName;
+      }
+      if (data.tier === "CSUITE") {
+        resolvedDept = orgUnitName.toUpperCase().trim();
+      }
+    }
+
+    // Resolve Manager / Director
+    let managerId: Types.ObjectId | string = actor.id;
+    if (actor.hierarchyLevel === 0) {
+      const dir =
+        (data.directorEmail
+          ? directorByEmail.get(data.directorEmail.toLowerCase())
+          : undefined) ??
+        (rawOrgName ? directorByOrg.get(rawOrgName.toLowerCase()) : undefined) ??
+        directors[0];
+      if (dir) managerId = dir._id;
+    }
+
+    try {
+      const created = await User.create({
+        tenantId: actor.tenantId,
+        name: data.name.trim(),
+        email: data.email,
+        passwordHash: await bcrypt.hash(data.password, 10),
+        passwordEncrypted: encryptSecret(data.password),
+        roleCode,
+        roleTitle,
+        department: resolvedDept as DepartmentCode,
+        tier: data.tier,
+        hierarchyLevel: targetLevel,
+        orgUnitId,
+        orgUnitName,
+        companyId: resolvedCompanyId,
+        companyName: resolvedCompanyName,
+        managerId,
+        allowedModules: getModulesForTier(data.tier, resolvedDept as DepartmentCode),
+        createdBy: actor.id,
+        isActive: true,
+      });
+
+      if (data.tier === "CEO" && resolvedCompanyId) {
+        ceoTakenByCompany.set(String(resolvedCompanyId), created.name);
+        await Company.updateOne(
+          { _id: resolvedCompanyId, tenantId: actor.tenantId },
+          { $set: { primaryCeoId: created._id } }
+        );
+      }
+
+      results.push({ row, email: data.email, status: "created" });
+    } catch (err) {
+      results.push({
+        row,
+        email: data.email,
+        status: "failed",
+        reason: err instanceof Error ? err.message : "Failed to create",
+      });
+    }
+  }
+
+  results.sort((a, b) => a.row - b.row);
+  const count = (s: BulkAdminRowResult["status"]) =>
+    results.filter((r) => r.status === s).length;
+
+  return NextResponse.json({
+    data: {
+      created: count("created"),
+      skipped: count("skipped"),
+      failed: count("failed"),
+      results,
+    },
+  });
 }

@@ -5,6 +5,7 @@ import { getCoreConnection } from "@/lib/db/mongoose";
 import { getUserModel } from "@/models/User";
 import { getAuditEventModel } from "@/models/AuditEvent";
 import { guardApiRoute } from "@/lib/auth/policy";
+import { decryptSecret, encryptSecret } from "@/lib/crm/pipeline-scope";
 import type { DepartmentCode } from "@/types/auth.types";
 
 const MEMBER_TIERS = ["MANAGER", "TEAM_LEAD", "STAFF"] as const;
@@ -216,8 +217,12 @@ export async function GET(req: NextRequest) {
   }
 
   const { searchParams } = new URL(req.url);
-  const page = Math.max(1, Number(searchParams.get("page") ?? 1));
-  const limit = Math.min(50, Math.max(1, Number(searchParams.get("limit") ?? 10)));
+  const isExport = searchParams.get("export") === "1";
+  const includePasswords = isExport && searchParams.get("includePasswords") === "1";
+  const page = isExport ? 1 : Math.max(1, Number(searchParams.get("page") ?? 1));
+  const limit = isExport
+    ? 5000
+    : Math.min(5000, Math.max(1, Number(searchParams.get("limit") ?? 10)));
   const search = (searchParams.get("search") ?? "").trim();
   const tierFilter = (searchParams.get("tier") ?? "ALL").toUpperCase();
   const tiersParam = (searchParams.get("tiers") ?? "").toUpperCase();
@@ -232,12 +237,14 @@ export async function GET(req: NextRequest) {
     hierarchyLevel: { $in: [4, 5, 6, 7] },
   })
     .select(
-      "_id name email employeeId mobile roleCode roleTitle tier hierarchyLevel department orgUnitId orgUnitName teamName managerId isActive createdAt"
+      "_id name email employeeId mobile roleCode roleTitle tier hierarchyLevel department orgUnitId orgUnitName companyId companyName teamName managerId isActive createdAt"
     )
     .sort({ hierarchyLevel: 1, name: 1 })
     .lean()) as (TreeNodeInput & {
     mobile?: string;
     orgUnitId?: unknown;
+    companyId?: unknown;
+    companyName?: string;
     createdAt: Date;
   })[];
 
@@ -281,8 +288,43 @@ export async function GET(req: NextRequest) {
   if (allowedIds) {
     filter._id = { $in: Array.from(allowedIds) };
   }
+
+  // Build column facets from the base scope before applying column filters
+  const facetScope: Record<string, unknown> = { ...filter };
+  const companyFilters = searchParams.getAll("company");
+  const roleFilters = searchParams.getAll("role");
+  const tierColFilters = searchParams.getAll("tierCol");
+  const levelFilters = searchParams.getAll("level");
+  const reportingToFilters = searchParams.getAll("reportingTo");
+  const orgUnitFilters = searchParams.getAll("orgUnit");
+  const statusFilters = searchParams
+    .getAll("status")
+    .filter((v): v is "active" | "suspended" => v === "active" || v === "suspended");
+
+  // Single-credential reveal: ?revealId=<memberId>
+  const revealId = searchParams.get("revealId");
+  if (revealId) {
+    if (allowedIds && !allowedIds.has(revealId)) {
+      return NextResponse.json({ error: "Member not found" }, { status: 404 });
+    }
+    const target = await User.findOne({
+      _id: revealId,
+      tenantId: guard.user.tenantId,
+      hierarchyLevel: { $in: [5, 6, 7] },
+    })
+      .select("+passwordEncrypted email")
+      .lean();
+    if (!target) {
+      return NextResponse.json({ error: "Member not found" }, { status: 404 });
+    }
+    const password = decryptSecret(target.passwordEncrypted ?? "");
+    return NextResponse.json({
+      data: { username: target.email, password: password || null },
+    });
+  }
   if (tierFilter !== "ALL" && MEMBER_TIERS.includes(tierFilter as MemberTier)) {
     filter.tier = tierFilter;
+    facetScope.tier = tierFilter;
   } else if (tiersParam) {
     const validTiers = tiersParam
       .split(",")
@@ -290,7 +332,38 @@ export async function GET(req: NextRequest) {
       .filter((t) => MEMBER_TIERS.includes(t as MemberTier));
     if (validTiers.length > 0) {
       filter.tier = { $in: validTiers };
+      facetScope.tier = { $in: validTiers };
     }
+  }
+  const andConditions: Record<string, unknown>[] = [];
+  if (companyFilters.length > 0) {
+    const values = companyFilters.flatMap((v) => (v === "" ? ["", null] : [v]));
+    andConditions.push({ companyName: { $in: values } });
+  }
+  if (roleFilters.length > 0) {
+    const values = roleFilters.flatMap((v) => (v === "" ? ["", null] : [v]));
+    andConditions.push({ roleTitle: { $in: values } });
+  }
+  if (tierColFilters.length > 0) {
+    andConditions.push({ tier: { $in: tierColFilters } });
+  }
+  if (levelFilters.length > 0) {
+    const nums = levelFilters.map(Number).filter((n) => Number.isFinite(n));
+    if (nums.length > 0) andConditions.push({ hierarchyLevel: { $in: nums } });
+  }
+  if (reportingToFilters.length > 0) {
+    const values = reportingToFilters.flatMap((v) => (v === "" ? ["", null] : [v]));
+    andConditions.push({ managerId: { $in: values } });
+  }
+  if (orgUnitFilters.length > 0) {
+    const values = orgUnitFilters.flatMap((v) => (v === "" ? ["", null] : [v]));
+    andConditions.push({ orgUnitName: { $in: values } });
+  }
+  if (statusFilters.length === 1) {
+    andConditions.push({ isActive: statusFilters[0] === "active" });
+  }
+  if (andConditions.length > 0) {
+    filter.$and = andConditions;
   }
   if (search) {
     filter.$or = [
@@ -300,6 +373,7 @@ export async function GET(req: NextRequest) {
       { roleTitle: { $regex: search, $options: "i" } },
       { teamName: { $regex: search, $options: "i" } },
       { orgUnitName: { $regex: search, $options: "i" } },
+      { companyName: { $regex: search, $options: "i" } },
     ];
   }
 
@@ -312,24 +386,45 @@ export async function GET(req: NextRequest) {
   ]);
   const sortField = allowedSort.has(sort) ? sort : "hierarchyLevel";
 
-  const [rows, total] = await Promise.all([
+  const [
+    rows,
+    total,
+    companyNames,
+    roleTitles,
+    tierValues,
+    levelValues,
+    managerIds,
+    orgUnitNames,
+    statusValues,
+  ] = await Promise.all([
     User.find(filter)
-      .select("-passwordHash")
+      .select("+passwordEncrypted -passwordHash")
       .sort({ [sortField]: order, createdAt: -1 })
       .skip((page - 1) * limit)
       .limit(limit)
       .lean(),
     User.countDocuments(filter),
+    User.distinct("companyName", facetScope),
+    User.distinct("roleTitle", facetScope),
+    User.distinct("tier", facetScope),
+    User.distinct("hierarchyLevel", facetScope),
+    User.distinct("managerId", facetScope),
+    User.distinct("orgUnitName", facetScope),
+    User.distinct("isActive", facetScope),
   ]);
 
   const nodeById = new Map(allScopeNodes.map((n) => [String(n._id), n]));
-  const enrichedRows = rows.map((r) => {
+  const enrichedRows = rows.map(({ passwordEncrypted, ...r }) => {
     const mgr = r.managerId ? nodeById.get(String(r.managerId)) : undefined;
     return {
       ...r,
+      hasStoredPassword: Boolean(passwordEncrypted),
       reportingTo: r.managerId ? String(r.managerId) : "",
       reportingToName: mgr?.name ?? "",
       reportingToTier: mgr?.tier ?? "",
+      ...(includePasswords
+        ? { password: decryptSecret(passwordEncrypted ?? "") || null }
+        : {}),
     };
   });
 
@@ -363,6 +458,68 @@ export async function GET(req: NextRequest) {
       total,
       totalPages: Math.max(1, Math.ceil(total / limit)),
     },
+    facets: {
+      company: [
+        ...(companyNames as (string | null)[])
+          .filter((n): n is string => Boolean(n))
+          .sort((a, b) => a.localeCompare(b))
+          .map((n) => ({ value: n, label: n })),
+        ...((companyNames as unknown[]).some(
+          (v) => v === "" || v === null || v === undefined
+        )
+          ? [{ value: "", label: "(Blanks)" }]
+          : []),
+      ],
+      role: [
+        ...(roleTitles as (string | null)[])
+          .filter((n): n is string => Boolean(n))
+          .sort((a, b) => a.localeCompare(b))
+          .map((n) => ({ value: n, label: n })),
+        ...((roleTitles as unknown[]).some(
+          (v) => v === "" || v === null || v === undefined
+        )
+          ? [{ value: "", label: "(Blanks)" }]
+          : []),
+      ],
+      tierCol: (tierValues as string[])
+        .filter(Boolean)
+        .sort()
+        .map((t) => ({ value: t, label: t })),
+      level: (levelValues as number[])
+        .filter((n) => typeof n === "number")
+        .sort((a, b) => a - b)
+        .map((n) => ({ value: String(n), label: `L${n}` })),
+      reportingTo: [
+        ...(managerIds as unknown[])
+          .filter(Boolean)
+          .map((m) => String(m))
+          .map((id) => ({
+            value: id,
+            label: nodeById.get(id)?.name ?? id,
+          }))
+          .sort((a, b) => a.label.localeCompare(b.label)),
+        ...((managerIds as unknown[]).some((v) => !v)
+          ? [{ value: "", label: "(Blanks)" }]
+          : []),
+      ],
+      orgUnit: [
+        ...(orgUnitNames as (string | null)[])
+          .filter((n): n is string => Boolean(n))
+          .sort((a, b) => a.localeCompare(b))
+          .map((n) => ({ value: n, label: n })),
+        ...((orgUnitNames as unknown[]).some(
+          (v) => v === "" || v === null || v === undefined
+        )
+          ? [{ value: "", label: "(Blanks)" }]
+          : []),
+      ],
+      status: (statusValues as boolean[])
+        .sort((a, b) => Number(b) - Number(a))
+        .map((active) => ({
+          value: active ? "active" : "suspended",
+          label: active ? "ACTIVE" : "SUSPENDED",
+        })),
+    },
     tree: buildHierarchyTree(treeNodes, guard.user.hierarchyLevel, guard.user.id),
     options: {
       reportingManagers: reportingManagers.map((m) => ({
@@ -387,6 +544,11 @@ export async function POST(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const body = await req.json();
+
+  if (body?.kind === "bulk_import") {
+    return bulkImportMembers(body, guard.user);
+  }
+
   const parsed = CreateMemberSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
@@ -469,6 +631,14 @@ export async function POST(req: NextRequest) {
   const resolvedDept = (managerDoc?.department ?? guard.user.department) as DepartmentCode;
   const resolvedOrgUnitId = managerDoc?.orgUnitId ?? guard.user.orgUnitId ?? null;
   const resolvedOrgUnitName = managerDoc?.orgUnitName ?? guard.user.orgUnitName ?? "";
+  const resolvedCompanyId =
+    managerDoc?.companyId
+      ? String(managerDoc.companyId)
+      : guard.user.companyId ?? null;
+  const resolvedCompanyName =
+    (managerDoc as { companyName?: string } | null)?.companyName ??
+    guard.user.companyName ??
+    "";
   const resolvedManagerId = managerDoc ? managerDoc._id : guard.user.id;
 
   const passwordHash = await bcrypt.hash(parsed.data.password, 10);
@@ -479,6 +649,7 @@ export async function POST(req: NextRequest) {
     email: normalizedEmail,
     mobile: parsed.data.mobile ?? "",
     passwordHash,
+    passwordEncrypted: encryptSecret(parsed.data.password),
     roleCode: (parsed.data.roleCode ?? defaultRoleCode(parsed.data.tier)).toUpperCase().trim(),
     roleTitle: parsed.data.roleTitle.trim(),
     department: resolvedDept,
@@ -486,6 +657,8 @@ export async function POST(req: NextRequest) {
     hierarchyLevel: targetLevel,
     orgUnitId: resolvedOrgUnitId,
     orgUnitName: resolvedOrgUnitName,
+    companyId: resolvedCompanyId,
+    companyName: resolvedCompanyName,
     teamName: parsed.data.teamName ?? "",
     managerId: resolvedManagerId,
     mustChangePassword: true,
@@ -573,6 +746,7 @@ export async function PATCH(req: NextRequest) {
   if (typeof parsed.data.isActive === "boolean") updates.isActive = parsed.data.isActive;
   if (parsed.data.newPassword) {
     updates.passwordHash = await bcrypt.hash(parsed.data.newPassword, 10);
+    updates.passwordEncrypted = encryptSecret(parsed.data.newPassword);
     updates.mustChangePassword = true;
   }
 
@@ -582,7 +756,7 @@ export async function PATCH(req: NextRequest) {
       tenantId: guard.user.tenantId,
       hierarchyLevel: nextLevel - 1,
     })
-      .select("_id department orgUnitId orgUnitName")
+      .select("_id department orgUnitId orgUnitName companyId companyName")
       .lean();
     if (!mgr) {
       return NextResponse.json(
@@ -596,6 +770,8 @@ export async function PATCH(req: NextRequest) {
     updates.department = mgr.department;
     updates.orgUnitId = mgr.orgUnitId ?? null;
     updates.orgUnitName = mgr.orgUnitName ?? "";
+    updates.companyId = mgr.companyId ?? null;
+    updates.companyName = mgr.companyName ?? "";
   }
 
   const deptForModules = String(updates.department ?? existing.department);
@@ -674,4 +850,227 @@ export async function DELETE(req: NextRequest) {
   });
 
   return NextResponse.json({ success: true });
+}
+
+const BULK_IMPORT_MAX_ROWS = 200;
+
+const BulkImportMemberRowSchema = z.object({
+  name: z.string().min(2).trim(),
+  email: z.string().email(),
+  password: z.string().min(6),
+  mobile: z.string().trim().optional().default(""),
+  employeeId: z.string().trim().optional(),
+  tier: z.enum(MEMBER_TIERS).default("MANAGER"),
+  roleTitle: z.string().min(2).optional(),
+  roleCode: z.string().min(2).optional(),
+  reportingToEmail: z.string().trim().optional(),
+});
+
+const BulkImportMembersSchema = z.object({
+  kind: z.literal("bulk_import"),
+  defaultTier: z.enum(MEMBER_TIERS).optional(),
+  rows: z
+    .array(z.unknown())
+    .min(1, "No rows to import")
+    .max(BULK_IMPORT_MAX_ROWS, `At most ${BULK_IMPORT_MAX_ROWS} rows per import`),
+});
+
+type BulkMemberRowResult = {
+  row: number;
+  email: string;
+  status: "created" | "skipped" | "failed";
+  reason?: string;
+};
+
+async function bulkImportMembers(
+  body: unknown,
+  actor: {
+    id: string;
+    tenantId: string;
+    hierarchyLevel: number;
+    department: string;
+    orgUnitId?: string;
+    orgUnitName?: string;
+    companyId?: string;
+    companyName?: string;
+  }
+) {
+  const parsed = BulkImportMembersSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json(
+      { error: parsed.error.issues[0]?.message ?? "Invalid import payload" },
+      { status: 400 }
+    );
+  }
+
+  const conn = await getCoreConnection();
+  const User = getUserModel(conn);
+
+  const potentialManagers = await User.find({
+    tenantId: actor.tenantId,
+    hierarchyLevel: { $in: [4, 5, 6] },
+    isActive: true,
+  })
+    .select("_id name email hierarchyLevel department orgUnitId orgUnitName companyId companyName")
+    .lean();
+
+  const managerByEmail = new Map(
+    potentialManagers.map((m) => [m.email.toLowerCase(), m])
+  );
+
+  const results: BulkMemberRowResult[] = [];
+  const valid: { row: number; data: z.infer<typeof BulkImportMemberRowSchema> }[] = [];
+  const seen = new Set<string>();
+
+  parsed.data.rows.forEach((raw, i) => {
+    const row = i + 1;
+    const rawEmail =
+      raw && typeof raw === "object" && "email" in raw ? String(raw.email ?? "") : "";
+    const withDefaultTier =
+      raw && typeof raw === "object" && parsed.data.defaultTier && !("tier" in raw)
+        ? { ...(raw as Record<string, unknown>), tier: parsed.data.defaultTier }
+        : raw;
+    const rowParsed = BulkImportMemberRowSchema.safeParse(withDefaultTier);
+    if (!rowParsed.success) {
+      const issue = rowParsed.error.issues[0];
+      results.push({
+        row,
+        email: rawEmail,
+        status: "failed",
+        reason: issue ? `${issue.path.join(".") || "row"}: ${issue.message}` : "Invalid row",
+      });
+      return;
+    }
+    const email = rowParsed.data.email.toLowerCase().trim();
+    if (seen.has(email)) {
+      results.push({ row, email, status: "skipped", reason: "Duplicate email in file" });
+      return;
+    }
+    seen.add(email);
+    valid.push({ row, data: { ...rowParsed.data, email } });
+  });
+
+  const existingUsers = await User.find({
+    email: { $in: valid.map((v) => v.data.email) },
+  })
+    .select("email")
+    .lean();
+  const existingEmails = new Set(existingUsers.map((u) => u.email));
+
+  for (const { row, data } of valid) {
+    if (existingEmails.has(data.email)) {
+      results.push({
+        row,
+        email: data.email,
+        status: "skipped",
+        reason: "An account with this email already exists",
+      });
+      continue;
+    }
+
+    const targetLevel = tierToLevel(data.tier);
+    const check = canActorManageMember(actor.hierarchyLevel, targetLevel);
+    if (!check.ok) {
+      results.push({ row, email: data.email, status: "failed", reason: check.reason });
+      continue;
+    }
+
+    const requiredManagerLevel = targetLevel - 1;
+    let managerDoc = data.reportingToEmail
+      ? managerByEmail.get(data.reportingToEmail.toLowerCase())
+      : undefined;
+
+    if (managerDoc && managerDoc.hierarchyLevel !== requiredManagerLevel) {
+      results.push({
+        row,
+        email: data.email,
+        status: "failed",
+        reason: `${data.tier} (L${targetLevel}) must report to a Level ${requiredManagerLevel} manager`,
+      });
+      continue;
+    }
+
+    if (!managerDoc) {
+      if (actor.hierarchyLevel === requiredManagerLevel) {
+        managerDoc = potentialManagers.find((m) => String(m._id) === actor.id);
+      } else {
+        const candidates = potentialManagers.filter(
+          (m) => m.hierarchyLevel === requiredManagerLevel
+        );
+        if (candidates.length === 1) {
+          managerDoc = candidates[0];
+        }
+      }
+    }
+
+    if (!managerDoc) {
+      results.push({
+        row,
+        email: data.email,
+        status: "failed",
+        reason: `Reporting manager (Level ${requiredManagerLevel}) not found — provide reportingToEmail`,
+      });
+      continue;
+    }
+
+    const employeeId =
+      data.employeeId?.trim().toUpperCase() ||
+      `EMP-${String(Math.floor(100000 + Math.random() * 900000))}`;
+    const roleTitle =
+      data.roleTitle?.trim() ||
+      (data.tier === "MANAGER"
+        ? "Manager"
+        : data.tier === "TEAM_LEAD"
+          ? "Team Lead"
+          : "Staff");
+    const roleCode = (data.roleCode ?? defaultRoleCode(data.tier)).toUpperCase().trim();
+    const resolvedDept = (managerDoc.department || actor.department) as DepartmentCode;
+
+    try {
+      await User.create({
+        tenantId: actor.tenantId,
+        employeeId,
+        name: data.name.trim(),
+        email: data.email,
+        mobile: data.mobile ?? "",
+        passwordHash: await bcrypt.hash(data.password, 10),
+        passwordEncrypted: encryptSecret(data.password),
+        roleCode,
+        roleTitle,
+        department: resolvedDept,
+        tier: data.tier,
+        hierarchyLevel: targetLevel,
+        orgUnitId: managerDoc.orgUnitId ?? actor.orgUnitId ?? null,
+        orgUnitName: managerDoc.orgUnitName ?? actor.orgUnitName ?? "",
+        companyId: managerDoc.companyId ? String(managerDoc.companyId) : actor.companyId ?? null,
+        companyName: managerDoc.companyName ?? actor.companyName ?? "",
+        managerId: managerDoc._id,
+        mustChangePassword: true,
+        allowedModules: getModulesForMemberTier(data.tier, resolvedDept),
+        createdBy: actor.id,
+        isActive: true,
+      });
+      results.push({ row, email: data.email, status: "created" });
+    } catch (err) {
+      results.push({
+        row,
+        email: data.email,
+        status: "failed",
+        reason: err instanceof Error ? err.message : "Failed to create",
+      });
+    }
+  }
+
+  results.sort((a, b) => a.row - b.row);
+  const count = (s: BulkMemberRowResult["status"]) =>
+    results.filter((r) => r.status === s).length;
+
+  return NextResponse.json({
+    data: {
+      created: count("created"),
+      skipped: count("skipped"),
+      failed: count("failed"),
+      results,
+    },
+  });
 }
