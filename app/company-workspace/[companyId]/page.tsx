@@ -8,7 +8,6 @@ import {
   Globe,
   Landmark,
   Package,
-  Pencil,
   Receipt,
   ReceiptText,
   ShoppingBag,
@@ -16,7 +15,6 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   BANK_ACCOUNT_TYPE_LABELS,
@@ -232,11 +230,6 @@ export default function CompanyWorkspaceDashboardPage() {
             )}
           </div>
         </div>
-        <Link href={`/dashboard/deals/company/${companyId}/edit`}>
-          <Button variant="outline" size="sm" className="h-8 text-xs">
-            <Pencil className="h-3.5 w-3.5 mr-1.5" /> Edit Profile
-          </Button>
-        </Link>
       </div>
 
       {/* KPI Cards */}
