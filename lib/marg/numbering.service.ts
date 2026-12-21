@@ -15,6 +15,7 @@ const DEFAULT_PREFIXES: Record<MargVoucherSequenceType, string> = {
   PURCHASE_RETURN: "DN",
   DEBIT_NOTE: "DN",
   CREDIT_NOTE: "CN",
+  EXPENSE: "EXP",
   PROFORMA: "PI",
   QUOTATION: "QT",
 };

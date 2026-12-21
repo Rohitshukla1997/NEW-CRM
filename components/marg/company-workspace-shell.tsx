@@ -15,6 +15,7 @@ import {
   LayoutDashboard,
   Package,
   Receipt,
+  ReceiptText,
   RotateCcw,
   ShoppingBag,
   Users,
@@ -62,6 +63,7 @@ export function CompanyWorkspaceShell({ children }: { children: React.ReactNode 
     { title: "Purchase & Sales Return", href: `${base}/returns`, icon: RotateCcw },
     { title: "Contra (Cash ↔ Bank)", href: `${base}/contra`, icon: ArrowLeftRight },
     { title: "Proforma / Quotation", href: `${base}/proforma`, icon: FileSpreadsheet },
+    { title: "Daily Expense", href: `${base}/daily-expense`, icon: ReceiptText },
     { title: "Financial & GST Reports", href: `${base}/reports`, icon: BarChart3 },
   ];
 

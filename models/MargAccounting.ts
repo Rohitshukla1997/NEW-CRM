@@ -107,6 +107,7 @@ export type MargVoucherSequenceType =
   | "PURCHASE_RETURN"
   | "DEBIT_NOTE"
   | "CREDIT_NOTE"
+  | "EXPENSE"
   | "PROFORMA"
   | "QUOTATION";
 
@@ -139,6 +140,7 @@ const MargVoucherSequenceSchema = new Schema<IMargVoucherSequence>(
         "PURCHASE_RETURN",
         "DEBIT_NOTE",
         "CREDIT_NOTE",
+        "EXPENSE",
         "PROFORMA",
         "QUOTATION",
       ],
@@ -168,7 +170,8 @@ export type MargJournalTransactionType =
   | "DEBIT_NOTE"
   | "CREDIT_NOTE"
   | "OPENING_BALANCE"
-  | "ADJUSTMENT";
+  | "ADJUSTMENT"
+  | "EXPENSE";
 
 export interface IMargJournal {
   _id: Types.ObjectId;
@@ -213,6 +216,7 @@ const MargJournalSchema = new Schema<IMargJournal>(
         "CREDIT_NOTE",
         "OPENING_BALANCE",
         "ADJUSTMENT",
+        "EXPENSE",
       ],
       required: true,
       index: true,
