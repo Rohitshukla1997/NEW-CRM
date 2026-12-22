@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { Types } from "mongoose";
 import { getCoreConnection } from "@/lib/db/mongoose";
 import { guardApiRoute } from "@/lib/auth/policy";
+import { syncCashBankFromCompanyAccount } from "@/lib/marg/cash-bank-sync";
 import {
   getMargBillModel,
   getMargCashBankModel,
@@ -243,6 +244,7 @@ export async function POST(req: NextRequest) {
         isDefault: makeDefault,
         isActive: true,
       });
+      await syncCashBankFromCompanyAccount(conn, doc);
       createdBankAccounts.push({
         _id: String(doc._id),
         accountHolderName: doc.accountHolderName,
@@ -442,7 +444,11 @@ export async function DELETE(req: NextRequest) {
     getMargBillModel(conn).countDocuments({ tenantId, companyId: id }),
     getMargItemModel(conn).countDocuments({ tenantId, companyId: id }),
     getMargLedgerModel(conn).countDocuments({ tenantId, companyId: id }),
-    getMargCashBankModel(conn).countDocuments({ tenantId, companyId: id }),
+    getMargCashBankModel(conn).countDocuments({
+      tenantId,
+      companyId: id,
+      $or: [{ companyBankAccountId: null }, { openingBalance: { $ne: 0 } }, { currentBalance: { $ne: 0 } }],
+    }),
     getMargVoucherModel(conn).countDocuments({ tenantId, companyId: id }),
   ]);
 
@@ -461,6 +467,7 @@ export async function DELETE(req: NextRequest) {
     );
   }
 
+  await getMargCashBankModel(conn).deleteMany({ tenantId, companyId: id, companyBankAccountId: { $ne: null } });
   await getMargCompanyBankAccountModel(conn).deleteMany({ tenantId, companyId: id });
   await getMargCompanyModel(conn).deleteOne({ _id: id, tenantId });
   return NextResponse.json({ ok: true });

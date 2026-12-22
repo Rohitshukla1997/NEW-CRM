@@ -9,6 +9,7 @@ import {
   maskAccountNumber,
 } from "@/lib/company/profile";
 import { encryptAccountNumber, getAccountLast4 } from "@/lib/company/bank-crypto";
+import { detachCashBankForCompanyAccount, syncCashBankFromCompanyAccount } from "@/lib/marg/cash-bank-sync";
 
 function serializeBankAccount(doc: {
   _id: Types.ObjectId;
@@ -140,6 +141,7 @@ export async function POST(
     isDefault: makeDefault,
     isActive: true,
   });
+  await syncCashBankFromCompanyAccount(conn, created);
 
   return NextResponse.json({ data: serializeBankAccount(created) }, { status: 201 });
 }
@@ -229,6 +231,7 @@ export async function PATCH(
   if (!updated) {
     return NextResponse.json({ error: "Bank account not found" }, { status: 404 });
   }
+  await syncCashBankFromCompanyAccount(conn, updated, existing);
 
   return NextResponse.json({ data: serializeBankAccount(updated) });
 }
@@ -259,6 +262,7 @@ export async function DELETE(
   if (!deleted) {
     return NextResponse.json({ error: "Bank account not found" }, { status: 404 });
   }
+  await detachCashBankForCompanyAccount(conn, tenantId, deleted._id);
 
   if (deleted.isDefault) {
     const next = await BankAccount.findOne({ tenantId, companyId: id, isActive: true }).sort({ createdAt: 1 });
