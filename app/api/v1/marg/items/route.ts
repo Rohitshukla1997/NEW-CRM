@@ -10,11 +10,38 @@ export async function GET(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const conn = await getCoreConnection();
-  const companyId = req.nextUrl.searchParams.get("companyId");
+  const sp = req.nextUrl.searchParams;
+  const companyId = sp.get("companyId");
+  const search = (sp.get("search") || "").trim();
+  const hasPagination = sp.has("page") || sp.has("limit");
+  const page = Math.max(1, Number(sp.get("page") || 1) || 1);
+  const limit = hasPagination
+    ? Math.min(100, Math.max(1, Number(sp.get("limit") || 10) || 10))
+    : 200;
+  const skip = (page - 1) * limit;
+
   const query: Record<string, unknown> = { tenantId: guard.user.tenantId };
   if (companyId) query.companyId = companyId;
-  const data = await getMargItemModel(conn).find(query).sort({ createdAt: -1 }).lean();
-  return NextResponse.json({ data });
+  if (search) {
+    const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
+    query.$or = [{ name: rx }, { code: rx }, { hsnCode: rx }, { batchNo: rx }];
+  }
+
+  const Item = getMargItemModel(conn);
+  const [data, total] = await Promise.all([
+    Item.find(query).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    Item.countDocuments(query),
+  ]);
+
+  return NextResponse.json({
+    data,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+    },
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -27,6 +54,11 @@ export async function POST(req: NextRequest) {
   const count = await Item.countDocuments({ tenantId: guard.user.tenantId });
   const opening = Number(body.openingStock || 0);
   const initialCurrent = body.currentStock !== undefined ? Number(body.currentStock) : opening;
+  const gstApplicable = body.gstApplicable !== false;
+  const igstPct = gstApplicable ? Number(body.igstPct ?? body.gstPct ?? 18) : 0;
+  const cgstPct = gstApplicable ? Number(body.cgstPct ?? igstPct / 2) : 0;
+  const sgstPct = gstApplicable ? Number(body.sgstPct ?? igstPct / 2) : 0;
+  const cessPct = gstApplicable ? Number(body.cessPct ?? 0) : 0;
 
   const created = await MargPostingEngine.runInTransaction(conn, async (session) => {
     const [doc] = await Item.create(
@@ -36,13 +68,18 @@ export async function POST(req: NextRequest) {
           companyId: body.companyId || null,
           code: body.code || `ITM-${1001 + count}`,
           name: body.name,
-          hsnCode: body.hsnCode || "",
+          hsnCode: gstApplicable ? body.hsnCode || "" : "",
           unit: body.unit || "PCS",
           batchNo: body.batchNo || "",
           mrp: Number(body.mrp || 0),
           purchaseRate: Number(body.purchaseRate || 0),
           saleRate: Number(body.saleRate || 0),
-          gstPct: Number(body.gstPct ?? 18),
+          gstApplicable,
+          gstPct: igstPct,
+          cgstPct,
+          sgstPct,
+          igstPct,
+          cessPct,
           openingStock: opening,
           currentStock: initialCurrent > 0 && body.companyId ? 0 : initialCurrent,
           barcode: body.barcode || "",

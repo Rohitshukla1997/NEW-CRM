@@ -188,7 +188,12 @@ export interface IMargItem {
   mrp: number;
   purchaseRate: number;
   saleRate: number;
+  gstApplicable?: boolean;
   gstPct: number;
+  cgstPct?: number;
+  sgstPct?: number;
+  igstPct?: number;
+  cessPct?: number;
   openingStock: number;
   currentStock: number;
   barcode?: string;
@@ -210,7 +215,12 @@ const MargItemSchema = new Schema<IMargItem>(
     mrp: { type: Number, default: 0 },
     purchaseRate: { type: Number, default: 0 },
     saleRate: { type: Number, default: 0 },
+    gstApplicable: { type: Boolean, default: true },
     gstPct: { type: Number, default: 18 },
+    cgstPct: { type: Number, default: 9 },
+    sgstPct: { type: Number, default: 9 },
+    igstPct: { type: Number, default: 18 },
+    cessPct: { type: Number, default: 0 },
     openingStock: { type: Number, default: 0 },
     currentStock: { type: Number, default: 0 },
     barcode: { type: String, default: "", trim: true },

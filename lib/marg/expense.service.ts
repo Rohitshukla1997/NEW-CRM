@@ -406,6 +406,7 @@ export class MargExpenseService {
             cessTotal: 0,
             freight: 0,
             otherCharges: 0,
+            crDrNote: 0,
             roundOff: 0,
             grandTotal: expense.totalAmount,
           },
