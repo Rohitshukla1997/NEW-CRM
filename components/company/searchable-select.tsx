@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronDown, Search } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Input } from "@/components/ui/input";
@@ -39,6 +39,8 @@ export function SearchableSelect({
 }: SearchableSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [highlight, setHighlight] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const selected = useMemo(
     () => options.find((opt) => opt.value === value) || null,
@@ -56,16 +58,64 @@ export function SearchableSelect({
     );
   }, [options, query]);
 
+  // Keep the highlighted row in view while moving with the arrow keys.
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>(`[data-index="${highlight}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [highlight]);
+
+  const openWith = (initialQuery: string) => {
+    setQuery(initialQuery);
+    const idx = initialQuery ? 0 : Math.max(0, options.findIndex((o) => o.value === value));
+    setHighlight(idx);
+    setOpen(true);
+  };
+
+  const choose = (v: string) => {
+    onChange(v);
+    setOpen(false);
+    setQuery("");
+  };
+
+  const onSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlight((h) => Math.min(h + 1, filtered.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlight((h) => Math.max(h - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const opt = filtered[highlight];
+      if (opt) choose(opt.value);
+    }
+  };
+
+  // Typing a letter or digit on the closed trigger opens the list with that text searched.
+  const onTriggerKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (open || disabled || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key.length === 1 && /\S/.test(e.key)) {
+      e.preventDefault();
+      openWith(e.key);
+    } else if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openWith("");
+    }
+  };
+
   return (
     <Popover
       open={open}
       onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setQuery("");
+        if (next) openWith("");
+        else {
+          setOpen(false);
+          setQuery("");
+        }
       }}
     >
       <PopoverTrigger
         disabled={disabled}
+        onKeyDown={onTriggerKeyDown}
         className={cn(
           "flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-input bg-white px-2.5 text-left text-xs transition-colors outline-none hover:bg-slate-50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50",
           invalid && "border-red-500 focus-visible:border-red-500 focus-visible:ring-red-500/20",
@@ -92,12 +142,16 @@ export function SearchableSelect({
           <Input
             autoFocus
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setHighlight(0);
+            }}
+            onKeyDown={onSearchKeyDown}
             placeholder={searchPlaceholder}
             className="h-8 pl-7 text-xs"
           />
         </div>
-        <div className="max-h-56 overflow-y-auto py-0.5">
+        <div ref={listRef} role="listbox" className="max-h-56 overflow-y-auto py-0.5">
           {allowClear && (
             <button
               type="button"
@@ -118,20 +172,21 @@ export function SearchableSelect({
           {filtered.length === 0 ? (
             <div className="px-2 py-4 text-center text-xs text-slate-400">No matches found</div>
           ) : (
-            filtered.map((opt) => {
+            filtered.map((opt, i) => {
               const active = opt.value === value;
               return (
                 <button
                   key={opt.value}
                   type="button"
-                  onClick={() => {
-                    onChange(opt.value);
-                    setOpen(false);
-                    setQuery("");
-                  }}
+                  role="option"
+                  aria-selected={active}
+                  data-index={i}
+                  onMouseEnter={() => setHighlight(i)}
+                  onClick={() => choose(opt.value)}
                   className={cn(
-                    "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-slate-100",
-                    active && "bg-slate-100 font-medium text-slate-900"
+                    "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs",
+                    active && "font-medium text-slate-900",
+                    i === highlight && "bg-slate-100"
                   )}
                 >
                   <span className="truncate">

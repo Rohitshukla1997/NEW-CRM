@@ -79,10 +79,9 @@ export class MargBillService {
       const Company = getMargCompanyModel(conn);
       const Ledger = getMargLedgerModel(conn);
 
-      const [company, ledger] = await Promise.all([
-        Company.findOne({ _id: input.companyId, tenantId: input.tenantId }).session(session ?? null).lean(),
-        Ledger.findOne({ _id: input.ledgerId, tenantId: input.tenantId }).session(session ?? null),
-      ]);
+      // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+      const company = await Company.findOne({ _id: input.companyId, tenantId: input.tenantId }).session(session ?? null).lean();
+      const ledger = await Ledger.findOne({ _id: input.ledgerId, tenantId: input.tenantId }).session(session ?? null);
       if (!company) throw new Error("Company not found");
       if (!ledger) throw new Error("Party ledger not found");
 
@@ -428,10 +427,9 @@ export class MargBillService {
       if (bill.status === "POSTED") return bill;
       if (bill.status === "CANCELLED") throw new Error("Cancelled bill cannot be posted.");
 
-      const [company, ledger] = await Promise.all([
-        Company.findOne({ _id: params.companyId, tenantId: params.tenantId }).session(session ?? null).lean(),
-        Ledger.findOne({ _id: bill.ledgerId, tenantId: params.tenantId }).session(session ?? null),
-      ]);
+      // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+      const company = await Company.findOne({ _id: params.companyId, tenantId: params.tenantId }).session(session ?? null).lean();
+      const ledger = await Ledger.findOne({ _id: bill.ledgerId, tenantId: params.tenantId }).session(session ?? null);
       if (!company || !ledger) throw new Error("Company or party ledger missing");
 
       const fy = await MargFinancialYearService.ensureActive(conn, params.tenantId, params.companyId, bill.billDate, session);

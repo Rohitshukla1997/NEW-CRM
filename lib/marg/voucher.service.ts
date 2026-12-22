@@ -39,10 +39,9 @@ export class MargVoucherService {
       const CashBank = getMargCashBankModel(conn);
       const Ledger = getMargLedgerModel(conn);
 
-      const [cashBank, ledger] = await Promise.all([
-        CashBank.findOne({ _id: input.cashBankId, tenantId: input.tenantId }).session(session ?? null),
-        Ledger.findOne({ _id: input.ledgerId, tenantId: input.tenantId }).session(session ?? null),
-      ]);
+      // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+      const cashBank = await CashBank.findOne({ _id: input.cashBankId, tenantId: input.tenantId }).session(session ?? null);
+      const ledger = await Ledger.findOne({ _id: input.ledgerId, tenantId: input.tenantId }).session(session ?? null);
       if (!cashBank) throw new Error("Cash/Bank account not found.");
       if (!ledger) throw new Error("Party ledger not found.");
 
@@ -141,10 +140,8 @@ export class MargVoucherService {
       }
 
       // Double-entry journal
-      const [partyAcc, cbAcc] = await Promise.all([
-        MargAccountingService.ensureAccountForLedger(conn, ledger, session),
-        MargAccountingService.ensureAccountForCashBank(conn, cashBank, session),
-      ]);
+      const partyAcc = await MargAccountingService.ensureAccountForLedger(conn, ledger, session);
+      const cbAcc = await MargAccountingService.ensureAccountForCashBank(conn, cashBank, session);
       if (!partyAcc || !cbAcc) throw new Error("Failed to resolve accounting ledgers.");
 
       const isReceipt = input.voucherType === "RECEIPT";

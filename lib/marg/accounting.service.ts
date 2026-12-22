@@ -327,7 +327,8 @@ export class MargAccountingService {
         credit: fromPaise(toPaise(Number(l.credit || 0))),
         narration: l.narration || input.narration || "",
       })),
-      { session }
+      // ordered: insert one at a time; required for multi-document create() inside a transaction.
+      { session, ordered: true }
     );
 
     return { journal, lines: lineDocs, idempotentHit: false };
@@ -409,7 +410,7 @@ export class MargAccountingService {
         credit: l.debit,
         narration: `Reversal: ${l.narration}`,
       })),
-      { session }
+      { session, ordered: true }
     );
 
     original.postingStatus = "REVERSED";

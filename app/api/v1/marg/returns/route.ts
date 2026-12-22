@@ -51,10 +51,9 @@ export async function POST(req: NextRequest) {
       const Ledger = getMargLedgerModel(conn);
       const Bill = getMargBillModel(conn);
 
-      const [company, ledger] = await Promise.all([
-        Company.findOne({ _id: body.companyId, tenantId: guard.user.tenantId }).session(session ?? null).lean(),
-        Ledger.findOne({ _id: body.ledgerId, tenantId: guard.user.tenantId }).session(session ?? null),
-      ]);
+      // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+      const company = await Company.findOne({ _id: body.companyId, tenantId: guard.user.tenantId }).session(session ?? null).lean();
+      const ledger = await Ledger.findOne({ _id: body.ledgerId, tenantId: guard.user.tenantId }).session(session ?? null);
       if (!company) throw new Error("Company not found");
       if (!ledger) throw new Error("Party ledger not found");
 

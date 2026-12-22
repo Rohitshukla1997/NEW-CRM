@@ -3,6 +3,7 @@ import { getCoreConnection } from "@/lib/db/mongoose";
 import { guardApiRoute } from "@/lib/auth/policy";
 import { getMargBillModel, getMargLedgerModel, getMargReturnModel, getMargVoucherModel } from "@/models/MargErp";
 import { getMargExpenseModel } from "@/models/MargExpense";
+import { LEDGER_FILTER_KEYS, listLedgers } from "@/lib/marg/ledger-list";
 
 export async function GET(req: NextRequest) {
   const guard = await guardApiRoute(req, { resourceType: "Ledger", action: "list" });
@@ -14,8 +15,30 @@ export async function GET(req: NextRequest) {
   const Voucher = getMargVoucherModel(conn);
   const Return = getMargReturnModel(conn);
 
-  const ledgerId = req.nextUrl.searchParams.get("ledgerId");
-  const companyId = req.nextUrl.searchParams.get("companyId");
+  const params = req.nextUrl.searchParams;
+  const ledgerId = params.get("ledgerId");
+  const companyId = params.get("companyId");
+
+  // Paged mode (Ledger Creation table): search, filter, sort and page on the server.
+  // Without ?page the endpoint keeps returning every ledger, which pickers elsewhere rely on.
+  if (params.has("page") && !ledgerId) {
+    const filters: Record<string, string[]> = {};
+    for (const key of LEDGER_FILTER_KEYS) {
+      const values = params.getAll(key);
+      if (values.length) filters[key] = values;
+    }
+    const result = await listLedgers(conn, {
+      tenantId: guard.user.tenantId,
+      companyId,
+      page: Number(params.get("page")) || 1,
+      limit: Number(params.get("limit")) || 10,
+      search: params.get("search") || "",
+      sort: params.get("sort"),
+      order: params.get("order"),
+      filters,
+    });
+    return NextResponse.json(result);
+  }
   const query: Record<string, unknown> = { tenantId: guard.user.tenantId };
   if (companyId) query.companyId = companyId;
   const ledgers = await Ledger.find(query).sort({ createdAt: -1 }).lean();
@@ -132,6 +155,38 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({ data: ledgers });
 }
 
+const TEXT_FIELDS = [
+  "name", "group", "mobile", "email", "gstin", "address", "city", "openingType", "balancingMethod",
+  "mailTo", "pinCode", "state", "country", "website", "contactPerson", "designation", "phoneOffice",
+  "phoneResidence", "fax", "gstHeading", "ledgerType", "pan", "regNo",
+] as const;
+const NUMBER_FIELDS = ["creditLimit", "openingBalance"] as const;
+const DATE_FIELDS = ["gstinDate", "regNoExpiry", "ledgerDate"] as const;
+
+/** Pick only known ledger fields from a request body, normalising types. */
+function ledgerFields(body: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const k of TEXT_FIELDS) if (typeof body[k] === "string") out[k] = (body[k] as string).trim();
+  for (const k of NUMBER_FIELDS) if (body[k] !== undefined && body[k] !== "") out[k] = Number(body[k]) || 0;
+  for (const k of DATE_FIELDS) {
+    if (body[k] === undefined) continue;
+    const d = body[k] ? new Date(String(body[k])) : null;
+    out[k] = d && !Number.isNaN(d.getTime()) ? d : null;
+  }
+  if (typeof body.isHidden === "boolean") out.isHidden = body.isHidden;
+  for (const k of ["gstin", "pan"]) if (typeof out[k] === "string") out[k] = (out[k] as string).toUpperCase();
+  for (const k of ["mobile", "phoneOffice", "phoneResidence", "fax"]) if (typeof out[k] === "string") out[k] = (out[k] as string).replace(/\D/g, "");
+  // Empty strings would fail enum validation; let schema defaults apply instead.
+  for (const k of ["group", "openingType", "balancingMethod", "gstHeading", "ledgerType"]) if (out[k] === "") delete out[k];
+  // Ledgers are for parties in India only.
+  out.country = "India";
+  // Credit limit is only meaningful for customers (Sundry Debtors).
+  if (out.group === "SUNDRY_CREDITOR") out.creditLimit = 0;
+  // Opening balance side follows the group: customers Dr, suppliers Cr.
+  if (out.group) out.openingType = out.group === "SUNDRY_CREDITOR" ? "CR" : "DR";
+  return out;
+}
+
 export async function POST(req: NextRequest) {
   const guard = await guardApiRoute(req, { resourceType: "Ledger", action: "create" });
   if (!guard.ok) return guard.response;
@@ -139,18 +194,9 @@ export async function POST(req: NextRequest) {
   const body = await req.json();
   const conn = await getCoreConnection();
   const created = await getMargLedgerModel(conn).create({
+    ...ledgerFields(body),
     tenantId: guard.user.tenantId,
     companyId: body.companyId || null,
-    name: body.name,
-    group: body.group || "SUNDRY_DEBTOR",
-    mobile: body.mobile || "",
-    email: body.email || "",
-    gstin: body.gstin || "",
-    address: body.address || "",
-    city: body.city || "",
-    creditLimit: Number(body.creditLimit || 0),
-    openingBalance: Number(body.openingBalance || 0),
-    openingType: body.openingType || "DR",
   });
   return NextResponse.json({ data: created }, { status: 201 });
 }
@@ -160,12 +206,11 @@ export async function PATCH(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const body = await req.json();
-  const { id, ...updates } = body;
   const conn = await getCoreConnection();
   const updated = await getMargLedgerModel(conn).findOneAndUpdate(
-    { _id: id, tenantId: guard.user.tenantId },
-    { $set: updates },
-    { returnDocument: "after" }
+    { _id: body.id, tenantId: guard.user.tenantId },
+    { $set: ledgerFields(body) },
+    { returnDocument: "after", runValidators: true }
   ).lean();
   return NextResponse.json({ data: updated });
 }

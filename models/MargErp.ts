@@ -247,6 +247,25 @@ export interface IMargLedger {
   creditLimit: number;
   openingBalance: number;
   openingType: "DR" | "CR";
+  balancingMethod?: "BILL_BY_BILL" | "ON_ACCOUNT";
+  mailTo?: string;
+  pinCode?: string;
+  state?: string;
+  country?: string;
+  website?: string;
+  contactPerson?: string;
+  designation?: string;
+  phoneOffice?: string;
+  phoneResidence?: string;
+  fax?: string;
+  gstHeading?: "LOCAL" | "CENTRAL" | "EXPORT" | "EXEMPT";
+  ledgerType?: "REGISTERED" | "UNREGISTERED" | "COMPOSITION" | "CONSUMER" | "SEZ" | "OVERSEAS";
+  gstinDate?: Date | null;
+  pan?: string;
+  regNo?: string;
+  regNoExpiry?: Date | null;
+  ledgerDate?: Date | null;
+  isHidden?: boolean;
 }
 const MargLedgerSchema = new Schema<IMargLedger>(
   {
@@ -262,6 +281,29 @@ const MargLedgerSchema = new Schema<IMargLedger>(
     creditLimit: { type: Number, default: 0 },
     openingBalance: { type: Number, default: 0 },
     openingType: { type: String, enum: ["DR", "CR"], default: "DR" },
+    balancingMethod: { type: String, enum: ["BILL_BY_BILL", "ON_ACCOUNT"], default: "BILL_BY_BILL" },
+    mailTo: { type: String, default: "", trim: true },
+    pinCode: { type: String, default: "", trim: true },
+    state: { type: String, default: "", trim: true },
+    country: { type: String, default: "India", trim: true },
+    website: { type: String, default: "", trim: true },
+    contactPerson: { type: String, default: "", trim: true },
+    designation: { type: String, default: "", trim: true },
+    phoneOffice: { type: String, default: "", trim: true },
+    phoneResidence: { type: String, default: "", trim: true },
+    fax: { type: String, default: "", trim: true },
+    gstHeading: { type: String, enum: ["LOCAL", "CENTRAL", "EXPORT", "EXEMPT"], default: "LOCAL" },
+    ledgerType: {
+      type: String,
+      enum: ["REGISTERED", "UNREGISTERED", "COMPOSITION", "CONSUMER", "SEZ", "OVERSEAS"],
+      default: "UNREGISTERED",
+    },
+    gstinDate: { type: Date, default: null },
+    pan: { type: String, default: "", trim: true, uppercase: true },
+    regNo: { type: String, default: "", trim: true },
+    regNoExpiry: { type: Date, default: null },
+    ledgerDate: { type: Date, default: Date.now },
+    isHidden: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
@@ -610,8 +652,12 @@ export const getMargCompanyBankAccountModel = (c: Connection): Model<IMargCompan
   c.model<IMargCompanyBankAccount>("MargCompanyBankAccount", MargCompanyBankAccountSchema);
 export const getMargItemModel = (c: Connection): Model<IMargItem> =>
   (c.models.MargItem as Model<IMargItem>) || c.model<IMargItem>("MargItem", MargItemSchema);
-export const getMargLedgerModel = (c: Connection): Model<IMargLedger> =>
-  (c.models.MargLedger as Model<IMargLedger>) || c.model<IMargLedger>("MargLedger", MargLedgerSchema);
+export const getMargLedgerModel = (c: Connection): Model<IMargLedger> => {
+  if (c.models.MargLedger && !c.models.MargLedger.schema.path("gstHeading")) {
+    c.deleteModel("MargLedger");
+  }
+  return (c.models.MargLedger as Model<IMargLedger>) || c.model<IMargLedger>("MargLedger", MargLedgerSchema);
+};
 export const getMargCashBankModel = (c: Connection): Model<IMargCashBank> => {
   if (c.models.MargCashBank && !c.models.MargCashBank.schema.path("companyBankAccountId")) {
     c.deleteModel("MargCashBank");

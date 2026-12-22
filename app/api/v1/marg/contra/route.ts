@@ -43,10 +43,9 @@ export async function POST(req: NextRequest) {
       const Contra = getMargContraModel(conn);
       const CashBank = getMargCashBankModel(conn);
 
-      const [fromAcc, toAcc] = await Promise.all([
-        CashBank.findOne({ _id: body.fromAccountId, tenantId: guard.user.tenantId }).session(session ?? null),
-        CashBank.findOne({ _id: body.toAccountId, tenantId: guard.user.tenantId }).session(session ?? null),
-      ]);
+      // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+      const fromAcc = await CashBank.findOne({ _id: body.fromAccountId, tenantId: guard.user.tenantId }).session(session ?? null);
+      const toAcc = await CashBank.findOne({ _id: body.toAccountId, tenantId: guard.user.tenantId }).session(session ?? null);
       if (!fromAcc || !toAcc) throw new Error("Source or destination account not found.");
 
       const contraDate = body.contraDate ? new Date(body.contraDate) : new Date();
@@ -85,15 +84,11 @@ export async function POST(req: NextRequest) {
         { session }
       );
 
-      await Promise.all([
-        CashBank.updateOne({ _id: fromAcc._id, tenantId: guard.user.tenantId }, { $inc: { currentBalance: -amount } }, { session }),
-        CashBank.updateOne({ _id: toAcc._id, tenantId: guard.user.tenantId }, { $inc: { currentBalance: amount } }, { session }),
-      ]);
+      await CashBank.updateOne({ _id: fromAcc._id, tenantId: guard.user.tenantId }, { $inc: { currentBalance: -amount } }, { session });
+      await CashBank.updateOne({ _id: toAcc._id, tenantId: guard.user.tenantId }, { $inc: { currentBalance: amount } }, { session });
 
-      const [fromLedgerAcc, toLedgerAcc] = await Promise.all([
-        MargAccountingService.ensureAccountForCashBank(conn, fromAcc, session),
-        MargAccountingService.ensureAccountForCashBank(conn, toAcc, session),
-      ]);
+      const fromLedgerAcc = await MargAccountingService.ensureAccountForCashBank(conn, fromAcc, session);
+      const toLedgerAcc = await MargAccountingService.ensureAccountForCashBank(conn, toAcc, session);
       if (!fromLedgerAcc || !toLedgerAcc) throw new Error("Failed to resolve Cash/Bank accounts.");
 
       const { journal } = await MargAccountingService.postJournal(
@@ -153,10 +148,9 @@ export async function PATCH(req: NextRequest) {
         return NextResponse.json({ error: "Contra already cancelled" }, { status: 400 });
       }
       await MargPostingEngine.runInTransaction(conn, async (session) => {
-        await Promise.all([
-          CashBank.updateOne({ _id: existing.fromAccountId, tenantId: guard.user.tenantId }, { $inc: { currentBalance: existing.amount } }, { session }),
-          CashBank.updateOne({ _id: existing.toAccountId, tenantId: guard.user.tenantId }, { $inc: { currentBalance: -existing.amount } }, { session }),
-        ]);
+        // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+        await CashBank.updateOne({ _id: existing.fromAccountId, tenantId: guard.user.tenantId }, { $inc: { currentBalance: existing.amount } }, { session });
+        await CashBank.updateOne({ _id: existing.toAccountId, tenantId: guard.user.tenantId }, { $inc: { currentBalance: -existing.amount } }, { session });
 
         const companyId = String(existing.companyId || "");
         if (existing.journalId && companyId) {

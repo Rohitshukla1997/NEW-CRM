@@ -22,15 +22,11 @@ export class MargBillAllocationService {
     const bill = await Bill.findById(billId).session(session ?? null);
     if (!bill) return null;
 
-    const [allocs, legacyVouchers] = await Promise.all([
-      Allocation.find({ billId: bill._id, isReversed: false }).session(session ?? null).lean(),
-      Voucher.find({
-        billId: bill._id,
-        status: { $ne: "CANCELLED" },
-      })
-        .session(session ?? null)
-        .lean(),
-    ]);
+    // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+    const allocs = await Allocation.find({ billId: bill._id, isReversed: false }).session(session ?? null).lean();
+    const legacyVouchers = await Voucher.find({ billId: bill._id, status: { $ne: "CANCELLED" } })
+      .session(session ?? null)
+      .lean();
 
     let paidPaise = 0;
     const allocatedVoucherIds = new Set(allocs.map((a) => String(a.voucherId)));

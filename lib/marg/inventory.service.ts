@@ -50,10 +50,9 @@ export class MargInventoryService {
     const Batch = getMargStockBatchModel(conn);
     const Movement = getMargStockMovementModel(conn);
 
-    const [item, company] = await Promise.all([
-      Item.findOne({ _id: input.itemId, tenantId: input.tenantId }).session(session ?? null),
-      Company.findOne({ _id: input.companyId, tenantId: input.tenantId }).session(session ?? null).lean(),
-    ]);
+    // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+    const item = await Item.findOne({ _id: input.itemId, tenantId: input.tenantId }).session(session ?? null);
+    const company = await Company.findOne({ _id: input.companyId, tenantId: input.tenantId }).session(session ?? null).lean();
 
     if (!item) throw new Error("Inventory item not found");
     const policy = company?.negativeStockPolicy || "BLOCK";

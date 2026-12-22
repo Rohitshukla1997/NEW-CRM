@@ -71,10 +71,9 @@ export class MargExpenseService {
     const Account = getMargAccountModel(conn);
     const Cat = getMargExpenseCategoryModel(conn);
 
-    const [directGrp, indirectGrp] = await Promise.all([
-      Group.findOne({ tenantId, companyId, code: "DIRECT_EXPENSES" }).session(session ?? null),
-      Group.findOne({ tenantId, companyId, code: "INDIRECT_EXPENSES" }).session(session ?? null),
-    ]);
+    // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+    const directGrp = await Group.findOne({ tenantId, companyId, code: "DIRECT_EXPENSES" }).session(session ?? null);
+    const indirectGrp = await Group.findOne({ tenantId, companyId, code: "INDIRECT_EXPENSES" }).session(session ?? null);
 
     for (const c of DEFAULT_EXPENSE_CATEGORIES) {
       const grpId = c.expenseNature === "DIRECT" ? directGrp?._id : indirectGrp?._id;
@@ -520,20 +519,17 @@ export class MargExpenseService {
       if (payAmt > expense.balanceDue) throw new Error(`Amount exceeds balance due (₹${expense.balanceDue}).`);
       if (!expense.vendorLedgerId) throw new Error("Vendor ledger required for payable settlement.");
 
-      const [cb, vendor] = await Promise.all([
-        getMargCashBankModel(conn).findOneAndUpdate(
-          { _id: params.cashBankId, tenantId: params.tenantId },
-          { $inc: { currentBalance: -payAmt } },
-          { returnDocument: "after", session }
-        ),
-        getMargLedgerModel(conn).findById(expense.vendorLedgerId).session(session ?? null),
-      ]);
+      // Sequential on purpose: operations inside one MongoDB transaction must not run in parallel.
+      const cb = await getMargCashBankModel(conn).findOneAndUpdate(
+        { _id: params.cashBankId, tenantId: params.tenantId },
+        { $inc: { currentBalance: -payAmt } },
+        { returnDocument: "after", session }
+      );
+      const vendor = await getMargLedgerModel(conn).findById(expense.vendorLedgerId).session(session ?? null);
       if (!cb || !vendor) throw new Error("Cash/Bank or Vendor ledger missing.");
 
-      const [cbAcc, vAcc] = await Promise.all([
-        MargAccountingService.ensureAccountForCashBank(conn, cb, session),
-        MargAccountingService.ensureAccountForLedger(conn, vendor, session),
-      ]);
+      const cbAcc = await MargAccountingService.ensureAccountForCashBank(conn, cb, session);
+      const vAcc = await MargAccountingService.ensureAccountForLedger(conn, vendor, session);
       if (!cbAcc || !vAcc) throw new Error("Account resolution failed.");
 
       const fy = await MargFinancialYearService.ensureActive(conn, params.tenantId, params.companyId, new Date(), session);

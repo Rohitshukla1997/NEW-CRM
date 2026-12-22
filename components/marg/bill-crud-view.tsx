@@ -12,7 +12,17 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "
 import { LinkFieldSelect, type LinkFieldOption } from "@/components/ui/link-field-select";
 import { ActiveCompanyBar, useActiveMargCompany } from "@/components/marg/active-company-bar";
 
-type Ledger = { _id: string; name: string; group: string; gstin?: string; city?: string; mobile?: string };
+type Ledger = {
+  _id: string;
+  name: string;
+  group: string;
+  gstin?: string;
+  city?: string;
+  mobile?: string;
+  creditLimit?: number;
+  openingBalance?: number;
+  openingType?: "DR" | "CR";
+};
 type Item = {
   _id: string;
   code: string;
@@ -196,6 +206,22 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
       gstin: l.gstin || "",
     },
   }));
+
+  // Credit-limit check for customers: opening balance + unpaid posted/approved bills + this bill.
+  const creditCheck = (() => {
+    if (!isSales || editId) return null;
+    const party = ledgers.find((l) => l._id === ledgerId);
+    const limit = Number(party?.creditLimit || 0);
+    if (!party || limit <= 0) return null;
+    const opening = Number(party.openingBalance || 0) * (party.openingType === "CR" ? -1 : 1);
+    const unpaid = bills
+      .filter((b) => b.ledgerId === party._id && b.status !== "CANCELLED" && b.status !== "DRAFT")
+      .reduce((sum, b) => sum + (b.balanceDue || 0), 0);
+    const outstanding = opening + unpaid;
+    const thisBill = preview?.grandTotal || 0;
+    return { limit, outstanding, thisBill, after: outstanding + thisBill, exceeded: outstanding + thisBill > limit };
+  })();
+  const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
   const itemOptions: LinkFieldOption[] = items.map((it) => ({
     value: it._id,
@@ -530,6 +556,15 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
 
       if (!activeCompanyId) return toast.error("Please select or create a Company first");
       if (lines.length === 0) return toast.error("Add at least one item line");
+      if (
+        mode === "POST" &&
+        creditCheck?.exceeded &&
+        !window.confirm(
+          `${party.name} will be over their credit limit.\n\nLimit: ${inr(creditCheck.limit)}\nOutstanding after this bill: ${inr(creditCheck.after)}\n\nPost the invoice anyway?`
+        )
+      ) {
+        return;
+      }
 
       const res = await fetch("/api/v1/marg/bills", {
         method: "POST",
@@ -638,6 +673,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
               <th className="py-2.5 px-3 border-r border-slate-200">Bill #</th>
               <th className="py-2.5 px-3 border-r border-slate-200">Date</th>
               <th className="py-2.5 px-3 border-r border-slate-200">Party</th>
+              <th className="py-2.5 px-3 border-r border-slate-200">GSTIN</th>
               <th className="py-2.5 px-3 border-r border-slate-200">Tax (GST)</th>
               <th className="py-2.5 px-3 border-r border-slate-200">Total</th>
               <th className="py-2.5 px-3 border-r border-slate-200">Balance</th>
@@ -649,7 +685,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
           <tbody className="divide-y divide-slate-200">
             {bills.length === 0 ? (
               <tr>
-                <td colSpan={9} className="py-8 text-center text-slate-400">
+                <td colSpan={10} className="py-8 text-center text-slate-400">
                   No bills yet. Click Add {isSales ? "Sales" : "Purchase"} Bill.
                 </td>
               </tr>
@@ -661,9 +697,9 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                   <tr key={b._id} className="hover:bg-slate-50">
                     <td className="py-2.5 px-3 font-mono border-r border-slate-200">{b.billNo}</td>
                     <td className="py-2.5 px-3 border-r border-slate-200">{new Date(b.billDate).toLocaleDateString()}</td>
-                    <td className="py-2.5 px-3 font-medium text-slate-900 border-r border-slate-200">
-                      {b.ledgerName}
-                      {b.partyGstin && <div className="text-[10px] font-mono text-slate-400">{b.partyGstin}</div>}
+                    <td className="py-2.5 px-3 font-medium text-slate-900 border-r border-slate-200">{b.ledgerName}</td>
+                    <td className="py-2.5 px-3 font-mono text-slate-700 whitespace-nowrap border-r border-slate-200">
+                      {b.partyGstin || <span className="text-slate-400">—</span>}
                     </td>
                     <td className="py-2.5 px-3 text-slate-600 border-r border-slate-200">₹{totalTax.toLocaleString()}</td>
                     <td className="py-2.5 px-3 font-semibold border-r border-slate-200">₹{b.grandTotal.toLocaleString()}</td>
@@ -792,6 +828,17 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                       ]}
                       required
                     />
+                    {creditCheck && (
+                      <p
+                        className={`mt-1.5 rounded-md px-2 py-1 text-[11px] ${
+                          creditCheck.exceeded ? "bg-red-50 text-red-700" : "bg-slate-50 text-slate-500"
+                        }`}
+                      >
+                        {creditCheck.exceeded ? "Over credit limit: " : "Credit limit: "}
+                        {inr(creditCheck.after)} of {inr(creditCheck.limit)} used
+                        {creditCheck.thisBill > 0 && ` (incl. this bill ${inr(creditCheck.thisBill)})`}
+                      </p>
+                    )}
                   </div>
                   <div>
                     <Label className="mb-1.5 block text-xs">Bill Date</Label>
@@ -1069,11 +1116,12 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                           )}
                           <div className="flex justify-between text-slate-600">
                             <span>CR/DR Note</span>
-                            <span className="font-mono text-slate-900">{fmt(preview.crDrNote)}</span>
+                            <span className="font-mono text-slate-900">{preview.crDrNote ? fmt(preview.crDrNote) : ""}</span>
                           </div>
                           <div className="flex justify-between text-slate-600">
-                            <span>Round Off{manualRoundOff === null ? " (auto)" : ""}</span>
-                            <span className="font-mono text-slate-900">{fmt(preview.roundOff)}</span>
+                            {/* "(auto)" = rounded to the nearest rupee by the system, not typed in. */}
+                            <span>Round Off{manualRoundOff === null && preview.roundOff ? " (auto)" : ""}</span>
+                            <span className="font-mono text-slate-900">{preview.roundOff ? fmt(preview.roundOff) : ""}</span>
                           </div>
                           <div className="border-t border-slate-200 pt-2">
                             <div className="flex justify-between text-sm font-bold text-slate-900">
