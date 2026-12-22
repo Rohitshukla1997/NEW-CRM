@@ -270,6 +270,8 @@ export interface IMargCashBank {
   _id: Types.ObjectId;
   tenantId: Types.ObjectId;
   companyId?: Types.ObjectId | null;
+  /** Set when this ledger mirrors a bank account from the company profile. */
+  companyBankAccountId?: Types.ObjectId | null;
   name: string;
   kind: "CASH" | "BANK";
   bankName: string;
@@ -286,6 +288,7 @@ const MargCashBankSchema = new Schema<IMargCashBank>(
   {
     tenantId: { type: Schema.Types.ObjectId, ref: "Tenant", required: true, index: true },
     companyId: { type: Schema.Types.ObjectId, ref: "MargCompany", default: null },
+    companyBankAccountId: { type: Schema.Types.ObjectId, ref: "MargCompanyBankAccount", default: null, index: true },
     name: { type: String, required: true, trim: true },
     kind: { type: String, enum: ["CASH", "BANK"], default: "CASH" },
     bankName: { type: String, default: "" },
@@ -609,8 +612,12 @@ export const getMargItemModel = (c: Connection): Model<IMargItem> =>
   (c.models.MargItem as Model<IMargItem>) || c.model<IMargItem>("MargItem", MargItemSchema);
 export const getMargLedgerModel = (c: Connection): Model<IMargLedger> =>
   (c.models.MargLedger as Model<IMargLedger>) || c.model<IMargLedger>("MargLedger", MargLedgerSchema);
-export const getMargCashBankModel = (c: Connection): Model<IMargCashBank> =>
-  (c.models.MargCashBank as Model<IMargCashBank>) || c.model<IMargCashBank>("MargCashBank", MargCashBankSchema);
+export const getMargCashBankModel = (c: Connection): Model<IMargCashBank> => {
+  if (c.models.MargCashBank && !c.models.MargCashBank.schema.path("companyBankAccountId")) {
+    c.deleteModel("MargCashBank");
+  }
+  return (c.models.MargCashBank as Model<IMargCashBank>) || c.model<IMargCashBank>("MargCashBank", MargCashBankSchema);
+};
 export const getMargBillModel = (c: Connection): Model<IMargBill> =>
   (c.models.MargBill as Model<IMargBill>) || c.model<IMargBill>("MargBill", MargBillSchema);
 export const getMargVoucherModel = (c: Connection): Model<IMargVoucher> =>
