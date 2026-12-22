@@ -84,6 +84,11 @@ export async function POST(req: NextRequest) {
       invoiceDiscount: Number(body.invoiceDiscount || 0),
       freight: Number(body.freight || 0),
       otherCharges: Number(body.otherCharges || 0),
+      crDrNote: Number(body.crDrNote || 0),
+      roundOff:
+        body.roundOff === undefined || body.roundOff === null || body.roundOff === ""
+          ? undefined
+          : Number(body.roundOff),
       notes: body.notes || "",
       items: Array.isArray(body.items) ? body.items : [],
       userId: guard.user.id,

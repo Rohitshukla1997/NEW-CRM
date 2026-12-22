@@ -15,6 +15,8 @@ const CalculateSchema = z.object({
   invoiceDiscount: z.number().min(0).optional(),
   freight: z.number().min(0).optional(),
   otherCharges: z.number().min(0).optional(),
+  crDrNote: z.number().optional(),
+  roundOff: z.number().nullable().optional(),
   roundToRupee: z.boolean().optional(),
   lines: z.array(
     z.object({
@@ -121,6 +123,8 @@ export async function POST(req: NextRequest) {
       invoiceDiscount: parsed.data.invoiceDiscount,
       freight: parsed.data.freight,
       otherCharges: parsed.data.otherCharges,
+      crDrNote: parsed.data.crDrNote,
+      roundOff: parsed.data.roundOff,
       roundToRupee: parsed.data.roundToRupee,
     });
 

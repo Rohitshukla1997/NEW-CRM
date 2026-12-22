@@ -101,6 +101,8 @@ export interface GstInvoiceCalculation {
   cessTotal: number;
   freight: number;
   otherCharges: number;
+  /** Signed CR/DR note adjustment: + debit note (adds), − credit note (reduces). */
+  crDrNote: number;
   roundOff: number;
   grandTotal: number;
 }
@@ -116,6 +118,9 @@ export function calculateGstInvoice(params: {
   invoiceDiscount?: number;
   freight?: number;
   otherCharges?: number;
+  crDrNote?: number;
+  /** Manual round off. When omitted, the total is rounded to the rupee (unless roundToRupee is false). */
+  roundOff?: number | null;
   roundToRupee?: boolean;
 }): GstInvoiceCalculation {
   const supplyType: GstSupplyType = params.supplyType || "REGULAR";
@@ -196,14 +201,27 @@ export function calculateGstInvoice(params: {
   const invoiceDiscount = round2(Number(params.invoiceDiscount || 0));
   const freight = round2(Number(params.freight || 0));
   const otherCharges = round2(Number(params.otherCharges || 0));
+  const crDrNote = round2(Number(params.crDrNote || 0));
   const totalDiscount = round2(lineDiscountTotal + invoiceDiscount);
   const netTaxable = round2(Math.max(0, taxableTotal - invoiceDiscount));
 
   const unroundedTotal = round2(
-    netTaxable + cgstTotal + sgstTotal + igstTotal + cessTotal + freight + otherCharges
+    netTaxable + cgstTotal + sgstTotal + igstTotal + cessTotal + freight + otherCharges + crDrNote
   );
-  const grandTotal = params.roundToRupee !== false ? Math.round(unroundedTotal) : unroundedTotal;
+  const manualRoundOff =
+    params.roundOff !== undefined && params.roundOff !== null && Number.isFinite(Number(params.roundOff))
+      ? round2(Number(params.roundOff))
+      : null;
+  const grandTotal =
+    manualRoundOff !== null
+      ? round2(unroundedTotal + manualRoundOff)
+      : params.roundToRupee !== false
+        ? Math.round(unroundedTotal)
+        : unroundedTotal;
   const roundOff = round2(grandTotal - unroundedTotal);
+  if (grandTotal < 0) {
+    throw new Error("Grand total cannot be negative: reduce the credit note or round off");
+  }
 
   return {
     treatment,
@@ -219,6 +237,7 @@ export function calculateGstInvoice(params: {
     cessTotal,
     freight,
     otherCharges,
+    crDrNote,
     roundOff,
     grandTotal,
   };

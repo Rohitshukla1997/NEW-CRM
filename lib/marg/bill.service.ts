@@ -31,6 +31,10 @@ export interface SaveBillInput {
   invoiceDiscount?: number;
   freight?: number;
   otherCharges?: number;
+  /** Signed: + debit note, − credit note. */
+  crDrNote?: number;
+  /** Manual round off; omitted = auto round to the rupee. */
+  roundOff?: number;
   notes?: string;
   items: Array<GstLineInput & { batchNo?: string; freeQty?: number }>;
   userId: string;
@@ -113,6 +117,8 @@ export class MargBillService {
         invoiceDiscount: input.invoiceDiscount,
         freight: input.freight,
         otherCharges: input.otherCharges,
+        crDrNote: input.crDrNote,
+        roundOff: input.roundOff,
         roundToRupee: true,
       });
 
@@ -182,6 +188,7 @@ export class MargBillService {
             cessTotal: calc.cessTotal,
             freight: calc.freight,
             otherCharges: calc.otherCharges,
+            crDrNote: calc.crDrNote,
             roundOff: calc.roundOff,
             discountAmount: calc.totalDiscount,
             grandTotal: calc.grandTotal,
@@ -277,7 +284,10 @@ export class MargBillService {
     const byCode = new Map(sysAccounts.map((a) => [a.code, a]));
 
     const lines: JournalLineInput[] = [];
-    const basePlusCharges = round2(calc.taxableAmount + calc.freight + calc.otherCharges);
+    // CR/DR note adjusts the sales/purchase value; a negative net flips it to the other side.
+    const basePlusCharges = round2(
+      calc.taxableAmount + calc.freight + calc.otherCharges + (calc.crDrNote || 0)
+    );
 
     if (bill.billType === "SALES") {
       lines.push({
@@ -288,9 +298,14 @@ export class MargBillService {
         credit: 0,
         narration: `Sales Bill ${bill.billNo}`,
       });
-      if (basePlusCharges > 0) {
+      if (basePlusCharges !== 0) {
         const salesAcc = byCode.get("SALES")!;
-        lines.push({ accountId: String(salesAcc._id), accountName: salesAcc.name, debit: 0, credit: basePlusCharges });
+        lines.push({
+          accountId: String(salesAcc._id),
+          accountName: salesAcc.name,
+          debit: basePlusCharges < 0 ? Math.abs(basePlusCharges) : 0,
+          credit: basePlusCharges > 0 ? basePlusCharges : 0,
+        });
       }
       if (calc.cgstTotal > 0) {
         const a = byCode.get("OUTPUT_CGST")!;
@@ -318,9 +333,14 @@ export class MargBillService {
         });
       }
     } else {
-      if (basePlusCharges > 0) {
+      if (basePlusCharges !== 0) {
         const purchAcc = byCode.get("PURCHASE")!;
-        lines.push({ accountId: String(purchAcc._id), accountName: purchAcc.name, debit: basePlusCharges, credit: 0 });
+        lines.push({
+          accountId: String(purchAcc._id),
+          accountName: purchAcc.name,
+          debit: basePlusCharges > 0 ? basePlusCharges : 0,
+          credit: basePlusCharges < 0 ? Math.abs(basePlusCharges) : 0,
+        });
       }
       if (calc.cgstTotal > 0) {
         const a = byCode.get("INPUT_CGST")!;
@@ -448,6 +468,9 @@ export class MargBillService {
         isRcm: bill.isRcm,
         freight: bill.freight,
         otherCharges: bill.otherCharges,
+        crDrNote: bill.crDrNote,
+        // Re-apply the saved round off so posting a draft keeps the same total.
+        roundOff: bill.roundOff,
       });
 
       bill.status = "POSTED";

@@ -28,6 +28,11 @@ async function silentRefresh(force = false): Promise<boolean> {
         lastRefreshAt = Date.now();
         return true;
       }
+      // Session is gone (no/invalid/expired refresh token): stop retrying and
+      // send the user to login instead of leaving pages stuck on 401s.
+      if (res.status === 401) {
+        window.location.replace("/");
+      }
       return false;
     } catch {
       return false;
@@ -39,14 +44,7 @@ async function silentRefresh(force = false): Promise<boolean> {
   return inFlightRefresh;
 }
 
-/** Provided once by the dashboard layout, from the session read on the server. */
-export function SessionUserProvider({
-  user,
-  children,
-}: {
-  user: SessionUser;
-  children: ReactNode;
-}) {
+export function useSessionKeepAlive() {
   useEffect(() => {
     // Refresh immediately on mount (if not refreshed in the last 30s) so HMR
     // reloads and navigations never restart the timer past the 15m access TTL.
@@ -79,6 +77,17 @@ export function SessionUserProvider({
       window.removeEventListener("focus", onFocus);
     };
   }, []);
+}
+
+/** Provided once by the dashboard layout, from the session read on the server. */
+export function SessionUserProvider({
+  user,
+  children,
+}: {
+  user: SessionUser;
+  children: ReactNode;
+}) {
+  useSessionKeepAlive();
 
   return <SessionUserContext value={user}>{children}</SessionUserContext>;
 }

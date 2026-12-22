@@ -1,39 +1,14 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React from "react";
 import Link from "next/link";
 import { Building2, Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { toCompanySlug, useActiveMargCompany } from "@/components/marg/active-company-bar";
-
-type Company = {
-  _id: string;
-  companyCode: string;
-  abbreviation?: string;
-  companyLogo?: string;
-  name: string;
-  gstin: string;
-  financialYear: string;
-  state: string;
-  address: string;
-  phone: string;
-  email: string;
-};
+import { useActiveMargCompany } from "@/components/marg/active-company-bar";
 
 export default function MargCompanyPage() {
-  const [rows, setRows] = useState<Company[]>([]);
-  const { setActiveCompanyId, reloadCompanies } = useActiveMargCompany();
-
-  const load = useCallback(async () => {
-    const res = await fetch("/api/v1/marg/companies");
-    const json = await res.json();
-    if (res.ok) setRows(json.data || []);
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
+  const { companies: rows, setActiveCompanyId, reloadCompanies } = useActiveMargCompany();
 
   const remove = async (id: string) => {
     const res = await fetch(`/api/v1/marg/companies?id=${id}`, { method: "DELETE" });
@@ -43,8 +18,7 @@ export default function MargCompanyPage() {
       return;
     }
     toast.success("Company deleted");
-    load();
-    reloadCompanies();
+    reloadCompanies(true);
   };
 
   return (
@@ -112,7 +86,7 @@ export default function MargCompanyPage() {
                   </td>
                   <td className="whitespace-nowrap px-3 py-2.5 text-center">
                     <div className="inline-flex items-center justify-center gap-1.5">
-                      <Link href={`/company-workspace/${toCompanySlug(r.name) || r._id}`}>
+                      <Link href={`/company-workspace/${r._id}`}>
                         <Button
                           variant="outline"
                           size="sm"

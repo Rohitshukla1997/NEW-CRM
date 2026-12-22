@@ -345,6 +345,7 @@ export interface IMargBill {
   cessTotal?: number;
   freight?: number;
   otherCharges?: number;
+  crDrNote?: number;
   roundOff?: number;
   discountAmount: number;
   grandTotal: number;
@@ -413,6 +414,7 @@ const MargBillSchema = new Schema<IMargBill>(
     cessTotal: { type: Number, default: 0 },
     freight: { type: Number, default: 0 },
     otherCharges: { type: Number, default: 0 },
+    crDrNote: { type: Number, default: 0 },
     roundOff: { type: Number, default: 0 },
     discountAmount: { type: Number, default: 0 },
     grandTotal: { type: Number, default: 0 },

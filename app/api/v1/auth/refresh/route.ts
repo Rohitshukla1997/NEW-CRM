@@ -40,6 +40,9 @@ const ALL_MODULES = [
   "settings",
 ];
 
+/** How long a just-rotated refresh token stays usable, for concurrent refreshes. */
+const ROTATION_GRACE_MS = 30_000;
+
 function clearAuthCookies(res: NextResponse) {
   res.cookies.set(SESSION_COOKIE_NAME, "", {
     httpOnly: true,
@@ -77,8 +80,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // A token rotated moments ago is still accepted: two refreshes sent with the
+  // same cookie (two tabs, a reload mid-refresh, a dropped Set-Cookie) are a
+  // normal race, not token theft, and must not log the user out.
+  const inRotationGrace =
+    Boolean(stored.revokedAt && stored.replacedByHash) &&
+    Date.now() - (stored.revokedAt as Date).getTime() < ROTATION_GRACE_MS;
+
   // Reuse detection: if an already-revoked token is presented, revoke all sessions for this user.
-  if (stored.revokedAt) {
+  if (stored.revokedAt && !inRotationGrace) {
     await RefreshToken.updateMany(
       { userId: stored.userId, revokedAt: null },
       { $set: { revokedAt: new Date() } }
@@ -163,10 +173,13 @@ export async function POST(req: NextRequest) {
   const refreshMaxAge = getRefreshTokenMaxAge(stored.rememberMe);
   const newAccessToken = await signSessionToken(sessionUser);
 
-  await RefreshToken.updateOne(
-    { _id: stored._id },
-    { $set: { revokedAt: new Date(), replacedByHash: nextRefreshHash } }
-  );
+  // Keep the original revokedAt on a grace-window reuse so the window never extends.
+  if (!stored.revokedAt) {
+    await RefreshToken.updateOne(
+      { _id: stored._id },
+      { $set: { revokedAt: new Date(), replacedByHash: nextRefreshHash } }
+    );
+  }
   await RefreshToken.create({
     tenantId: sessionUser.tenantId,
     userId: sessionUser.id,

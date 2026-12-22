@@ -541,7 +541,7 @@ export function CompanyProfileForm({
         setStoredMargCompanyId(json.data._id);
       }
       setInitialSnapshot(JSON.stringify(form));
-      await reloadCompanies();
+      await reloadCompanies(true);
       toast.success(mode === "edit" ? "Company updated successfully" : "Company created successfully");
       router.push(mode === "edit" && companyId ? `/company-workspace/${companyId}` : "/dashboard/deals/company");
     } catch {

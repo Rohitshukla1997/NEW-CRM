@@ -9,11 +9,45 @@ import { InfiniteScrollSelect } from "@/components/ui/infinite-scroll-select";
 export type MargCompanyOption = {
   _id: string;
   companyCode: string;
+  abbreviation?: string;
+  companyLogo?: string;
   name: string;
   gstin: string;
   financialYear: string;
+  state?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
   isDefault?: boolean;
 };
+
+let inFlightCompaniesFetch: Promise<MargCompanyOption[]> | null = null;
+let cachedCompanies: MargCompanyOption[] | null = null;
+let cachedCompaniesAt = 0;
+
+export async function fetchMargCompaniesShared(force = false): Promise<MargCompanyOption[]> {
+  if (!force && cachedCompanies && Date.now() - cachedCompaniesAt < 5000) {
+    return cachedCompanies;
+  }
+  if (!force && inFlightCompaniesFetch) {
+    return inFlightCompaniesFetch;
+  }
+  inFlightCompaniesFetch = (async () => {
+    try {
+      const res = await fetch("/api/v1/marg/companies");
+      const json = await res.json().catch(() => ({}));
+      const list: MargCompanyOption[] = res.ok ? json.data || [] : [];
+      if (res.ok) {
+        cachedCompanies = list;
+        cachedCompaniesAt = Date.now();
+      }
+      return list;
+    } finally {
+      inFlightCompaniesFetch = null;
+    }
+  })();
+  return inFlightCompaniesFetch;
+}
 
 export function toCompanySlug(name: string): string {
   return (name || "")
@@ -55,12 +89,10 @@ export function useActiveMargCompany() {
   const [activeCompanyId, setActiveCompanyIdState] = useState<string>(isHexId ? routeCompanyId : "");
   const [loading, setLoading] = useState(true);
 
-  const loadCompanies = useCallback(async () => {
+  const loadCompanies = useCallback(async (force = false) => {
     setLoading(true);
     try {
-      const res = await fetch("/api/v1/marg/companies");
-      const json = await res.json();
-      const list: MargCompanyOption[] = res.ok ? json.data || [] : [];
+      const list = await fetchMargCompaniesShared(force);
       setCompanies(list);
 
       if (routeCompanyId) {

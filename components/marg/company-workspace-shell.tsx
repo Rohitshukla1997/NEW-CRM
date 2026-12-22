@@ -21,7 +21,8 @@ import {
   Users,
   Wallet,
 } from "lucide-react";
-import { matchMargCompany } from "@/components/marg/active-company-bar";
+import { fetchMargCompaniesShared, matchMargCompany } from "@/components/marg/active-company-bar";
+import { useSessionKeepAlive } from "@/components/providers/session-user-provider";
 
 type CompanyInfo = {
   _id: string;
@@ -33,6 +34,7 @@ type CompanyInfo = {
 };
 
 export function CompanyWorkspaceShell({ children }: { children: React.ReactNode }) {
+  useSessionKeepAlive();
   const params = useParams<{ companyId: string }>();
   const pathname = usePathname();
   const companyId = params?.companyId || "";
@@ -40,13 +42,17 @@ export function CompanyWorkspaceShell({ children }: { children: React.ReactNode 
 
   useEffect(() => {
     if (!companyId) return;
-    fetch("/api/v1/marg/companies")
-      .then((r) => r.json())
-      .then((j) => {
-        const found = matchMargCompany<CompanyInfo>(j.data || [], companyId) || null;
+    let cancelled = false;
+    fetchMargCompaniesShared()
+      .then((list) => {
+        if (cancelled) return;
+        const found = matchMargCompany<CompanyInfo>(list as unknown as CompanyInfo[], companyId) || null;
         setCompany(found);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [companyId]);
 
   const base = `/company-workspace/${companyId}`;
