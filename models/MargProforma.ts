@@ -4,6 +4,9 @@ export interface IMargProformaLine {
   itemId?: Types.ObjectId | null;
   itemName: string;
   code: string;
+  hsnCode?: string;
+  batchNo?: string;
+  note?: string;
   qty: number;
   rate: number;
   discountPct: number;
@@ -20,7 +23,19 @@ export interface IMargProforma {
   docDate: Date;
   ledgerId: Types.ObjectId;
   ledgerName: string;
+  partyGstin?: string;
+  placeOfSupply?: string;
+  supplyType?: "REGULAR" | "SEZ" | "EXPORT" | "EXEMPT" | "NIL_RATED";
+  isRcm?: boolean;
   items: IMargProformaLine[];
+  taxableAmount?: number;
+  cgstTotal?: number;
+  sgstTotal?: number;
+  igstTotal?: number;
+  freight?: number;
+  otherCharges?: number;
+  crDrNote?: number;
+  roundOff?: number;
   subtotal: number;
   discountAmount: number;
   taxAmount: number;
@@ -42,11 +57,18 @@ const MargProformaSchema = new Schema<IMargProforma>(
     docDate: { type: Date, default: Date.now },
     ledgerId: { type: Schema.Types.ObjectId, ref: "MargLedger", required: true },
     ledgerName: { type: String, required: true },
+    partyGstin: { type: String, default: "" },
+    placeOfSupply: { type: String, default: "" },
+    supplyType: { type: String, enum: ["REGULAR", "SEZ", "EXPORT", "EXEMPT", "NIL_RATED"], default: "REGULAR" },
+    isRcm: { type: Boolean, default: false },
     items: [
       {
         itemId: { type: Schema.Types.ObjectId, ref: "MargItem", default: null },
         itemName: { type: String, required: true },
         code: { type: String, default: "" },
+        hsnCode: { type: String, default: "" },
+        batchNo: { type: String, default: "" },
+        note: { type: String, default: "" },
         qty: { type: Number, required: true },
         rate: { type: Number, required: true },
         discountPct: { type: Number, default: 0 },
@@ -54,6 +76,14 @@ const MargProformaSchema = new Schema<IMargProforma>(
         amount: { type: Number, required: true },
       },
     ],
+    taxableAmount: { type: Number, default: 0 },
+    cgstTotal: { type: Number, default: 0 },
+    sgstTotal: { type: Number, default: 0 },
+    igstTotal: { type: Number, default: 0 },
+    freight: { type: Number, default: 0 },
+    otherCharges: { type: Number, default: 0 },
+    crDrNote: { type: Number, default: 0 },
+    roundOff: { type: Number, default: 0 },
     subtotal: { type: Number, default: 0 },
     discountAmount: { type: Number, default: 0 },
     taxAmount: { type: Number, default: 0 },
@@ -68,6 +98,15 @@ const MargProformaSchema = new Schema<IMargProforma>(
   { timestamps: true }
 );
 
-export const getMargProformaModel = (c: Connection): Model<IMargProforma> =>
-  (c.models.MargProforma as Model<IMargProforma>) ||
-  c.model<IMargProforma>("MargProforma", MargProformaSchema);
+export const getMargProformaModel = (c: Connection): Model<IMargProforma> => {
+  if (c.models.MargProforma) {
+    const existing = c.models.MargProforma as Model<IMargProforma>;
+    const itemsPath = existing.schema.path("items") as Schema.Types.DocumentArray | undefined;
+    if (itemsPath?.schema && !itemsPath.schema.path("note")) {
+      c.deleteModel("MargProforma");
+    } else {
+      return existing;
+    }
+  }
+  return c.model<IMargProforma>("MargProforma", MargProformaSchema);
+};
