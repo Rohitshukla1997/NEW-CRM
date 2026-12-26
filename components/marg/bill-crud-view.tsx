@@ -33,6 +33,9 @@ type Item = {
   saleRate: number;
   gstPct: number;
   currentStock: number;
+  status?: "CONTINUE" | "DISCONTINUE";
+  isHidden?: boolean;
+  defaultSaleQty?: number;
 };
 type Bill = {
   _id: string;
@@ -197,7 +200,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
 
   const ledgerOptions: LinkFieldOption[] = ledgers.map((l) => ({
     value: l._id,
-    label: l.name,
+    label: l.name.toUpperCase(),
     description: [l.city, l.gstin].filter(Boolean).join(" · ") || undefined,
     meta: {
       group: l.group === "SUNDRY_DEBTOR" ? "Customer" : "Supplier",
@@ -223,7 +226,8 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
   })();
   const inr = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
 
-  const itemOptions: LinkFieldOption[] = items.map((it) => ({
+  // Hidden and discontinued items are not offered for new lines.
+  const itemOptions: LinkFieldOption[] = items.filter((it) => !it.isHidden && it.status !== "DISCONTINUE").map((it) => ({
     value: it._id,
     label: it.name,
     meta: {
@@ -417,8 +421,8 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
     setLedgerId(id);
     const party = ledgers.find((l) => l._id === id);
     if (party) {
-      if (party.gstin) setPartyGstin(party.gstin);
-      if (party.city) setPlaceOfSupply(party.city);
+      if (party.gstin) setPartyGstin(party.gstin.toUpperCase());
+      if (party.city) setPlaceOfSupply(party.city.toUpperCase());
     }
   };
 
@@ -519,6 +523,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
               batchNo: found.batchNo || "",
               rate: isSales ? found.saleRate : found.purchaseRate,
               gstPct: found.gstPct,
+              ...(isSales && (found.defaultSaleQty ?? 0) > 0 ? { qty: found.defaultSaleQty as number } : {}),
             }
           : l
       )
@@ -538,7 +543,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
           body: JSON.stringify({
             id: editId,
             ledgerId: party._id,
-            ledgerName: party.name,
+            ledgerName: party.name.toUpperCase(),
             billDate,
             placeOfSupply,
             partyGstin,
@@ -575,7 +580,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
           billType,
           billDate,
           ledgerId: party._id,
-          ledgerName: party.name,
+          ledgerName: party.name.toUpperCase(),
           partyGstin,
           placeOfSupply,
           supplierInvoiceNo,
@@ -642,7 +647,8 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
 
     const finalY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 90;
     doc.text(`Grand Total: Rs. ${b.grandTotal.toLocaleString()} | Balance Due: Rs. ${b.balanceDue.toLocaleString()}`, 14, finalY + 10);
-    doc.save(`${b.billNo}.pdf`);
+    // "HGT/26-27/1001" -> "HGT-26-27-1001.pdf" (slashes are not allowed in file names).
+    doc.save(`${b.billNo.replace(/[\\/]/g, "-")}.pdf`);
   };
 
   return (
@@ -849,8 +855,8 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                     <Input
                       placeholder="e.g. 27-Maharashtra"
                       value={placeOfSupply}
-                      onChange={(e) => setPlaceOfSupply(e.target.value)}
-                      className="h-9 text-xs"
+                      onChange={(e) => setPlaceOfSupply(e.target.value.toUpperCase())}
+                      className="h-9 text-xs uppercase"
                     />
                   </div>
                   <div>
@@ -868,8 +874,8 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                       <Input
                         placeholder="Vendor Bill No"
                         value={supplierInvoiceNo}
-                        onChange={(e) => setSupplierInvoiceNo(e.target.value)}
-                        className="h-9 text-xs"
+                        onChange={(e) => setSupplierInvoiceNo(e.target.value.toUpperCase())}
+                        className="h-9 text-xs uppercase"
                       />
                     </div>
                   )}
@@ -889,7 +895,7 @@ export function MargBillCrudView({ billType }: { billType: "SALES" | "PURCHASE" 
                   </div>
                   <div className={!isSales ? "md:col-span-3" : "md:col-span-1"}>
                     <Label className="mb-1.5 block text-xs">Notes</Label>
-                    <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional invoice notes" className="h-9 text-xs" />
+                    <Input value={notes} onChange={(e) => setNotes(e.target.value.toUpperCase())} placeholder="Optional invoice notes" className="h-9 text-xs uppercase" />
                   </div>
                 </div>
               </div>

@@ -5,6 +5,46 @@ import { getMargItemModel } from "@/models/MargErp";
 import { MargInventoryService } from "@/lib/marg/inventory.service";
 import { MargPostingEngine } from "@/lib/marg/posting-engine";
 
+const ITEM_TEXT = ["code", "name", "unit", "batchNo", "barcode", "warehouse", "fastSearch", "manufacturer", "itemGroup", "hsnDescription"] as const;
+const ITEM_UPPER = new Set(["name", "unit", "warehouse", "fastSearch", "manufacturer", "itemGroup", "hsnDescription"]);
+const ITEM_NUMBERS = ["mrp", "purchaseRate", "saleRate", "costRate", "rateB", "rateC", "conversionCase", "defaultSaleQty", "minStock", "maxStock"] as const;
+const ITEM_FLAGS = ["isHidden", "allowDecimal", "allowNegative"] as const;
+const ITEM_ENUMS: Record<string, string[]> = {
+  status: ["CONTINUE", "DISCONTINUE"],
+  itemKind: ["GOODS", "SERVICE"],
+  taxability: ["TAXABLE", "EXEMPT", "NIL_RATED", "NON_GST"],
+};
+
+/** Known item fields from a request body, normalised; GST rates follow the taxability. */
+function itemFields(body: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const k of ITEM_TEXT) {
+    if (typeof body[k] !== "string") continue;
+    const v = (body[k] as string).trim();
+    out[k] = ITEM_UPPER.has(k) ? v.toUpperCase() : v;
+  }
+  for (const k of ITEM_NUMBERS) if (body[k] !== undefined && body[k] !== "") out[k] = Math.max(0, Number(body[k]) || 0);
+  for (const k of ITEM_FLAGS) if (typeof body[k] === "boolean") out[k] = body[k];
+  for (const [k, allowed] of Object.entries(ITEM_ENUMS)) {
+    if (typeof body[k] === "string" && allowed.includes(body[k] as string)) out[k] = body[k];
+  }
+  if (typeof body.hsnCode === "string") out.hsnCode = body.hsnCode.trim().toUpperCase();
+
+  // Taxable items carry GST rates; exempt / nil-rated / non-GST items are 0%.
+  const taxable = out.taxability ? out.taxability === "TAXABLE" : body.gstApplicable !== false;
+  if (body.taxability !== undefined || body.gstApplicable !== undefined || body.igstPct !== undefined || body.gstPct !== undefined) {
+    const igst = taxable ? Number(body.igstPct ?? body.gstPct ?? 18) : 0;
+    out.gstApplicable = taxable;
+    out.igstPct = igst;
+    out.gstPct = igst;
+    out.cgstPct = taxable ? Number(body.cgstPct ?? igst / 2) : 0;
+    out.sgstPct = taxable ? Number(body.sgstPct ?? igst / 2) : 0;
+    out.cessPct = taxable ? Number(body.cessPct ?? 0) : 0;
+    if (!out.taxability) out.taxability = taxable ? "TAXABLE" : "EXEMPT";
+  }
+  return out;
+}
+
 export async function GET(req: NextRequest) {
   const guard = await guardApiRoute(req, { resourceType: "Inventory", action: "list" });
   if (!guard.ok) return guard.response;
@@ -24,7 +64,10 @@ export async function GET(req: NextRequest) {
   if (companyId) query.companyId = companyId;
   if (search) {
     const rx = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
-    query.$or = [{ name: rx }, { code: rx }, { hsnCode: rx }, { batchNo: rx }];
+    query.$or = [
+      { name: rx }, { code: rx }, { hsnCode: rx }, { batchNo: rx },
+      { fastSearch: rx }, { manufacturer: rx }, { itemGroup: rx },
+    ];
   }
 
   const Item = getMargItemModel(conn);
@@ -54,38 +97,20 @@ export async function POST(req: NextRequest) {
   const count = await Item.countDocuments({ tenantId: guard.user.tenantId });
   const opening = Number(body.openingStock || 0);
   const initialCurrent = body.currentStock !== undefined ? Number(body.currentStock) : opening;
-  const gstApplicable = body.gstApplicable !== false;
-  const igstPct = gstApplicable ? Number(body.igstPct ?? body.gstPct ?? 18) : 0;
-  const cgstPct = gstApplicable ? Number(body.cgstPct ?? igstPct / 2) : 0;
-  const sgstPct = gstApplicable ? Number(body.sgstPct ?? igstPct / 2) : 0;
-  const cessPct = gstApplicable ? Number(body.cessPct ?? 0) : 0;
+  const fields = itemFields({ gstApplicable: true, ...body });
 
   const created = await MargPostingEngine.runInTransaction(conn, async (session) => {
     const [doc] = await Item.create(
       [
         {
+          ...fields,
           tenantId: guard.user.tenantId,
           companyId: body.companyId || null,
-          code: body.code || `ITM-${1001 + count}`,
-          name: body.name,
-          hsnCode: gstApplicable ? body.hsnCode || "" : "",
-          unit: body.unit || "PCS",
-          batchNo: body.batchNo || "",
-          mrp: Number(body.mrp || 0),
-          purchaseRate: Number(body.purchaseRate || 0),
-          saleRate: Number(body.saleRate || 0),
-          gstApplicable,
-          gstPct: igstPct,
-          cgstPct,
-          sgstPct,
-          igstPct,
-          cessPct,
+          code: (fields.code as string) || `ITM-${1001 + count}`,
+          unit: (fields.unit as string) || "PCS",
+          warehouse: (fields.warehouse as string) || "MAIN",
           openingStock: opening,
           currentStock: initialCurrent > 0 && body.companyId ? 0 : initialCurrent,
-          barcode: body.barcode || "",
-          warehouse: body.warehouse || "MAIN",
-          minStock: Number(body.minStock || 0),
-          maxStock: Number(body.maxStock || 0),
         },
       ],
       { session }
@@ -129,12 +154,12 @@ export async function PATCH(req: NextRequest) {
   if (!guard.ok) return guard.response;
 
   const body = await req.json();
-  const { id, ...updates } = body;
   const conn = await getCoreConnection();
+  // Stock quantities change only through stock movements, never through this edit.
   const updated = await getMargItemModel(conn).findOneAndUpdate(
-    { _id: id, tenantId: guard.user.tenantId },
-    { $set: updates },
-    { returnDocument: "after" }
+    { _id: body.id, tenantId: guard.user.tenantId },
+    { $set: itemFields(body) },
+    { returnDocument: "after", runValidators: true }
   ).lean();
   return NextResponse.json({ data: updated });
 }

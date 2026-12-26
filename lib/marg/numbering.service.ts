@@ -20,7 +20,44 @@ const DEFAULT_PREFIXES: Record<MargVoucherSequenceType, string> = {
   QUOTATION: "QT",
 };
 
+/** "2026-2027" -> "26-27"; any other label is used as-is. */
+export function shortFinancialYear(label: string): string {
+  const m = label.match(/^(\d{4})-(\d{4})$/);
+  return m ? `${m[1].slice(2)}-${m[2].slice(2)}` : label;
+}
+
+/** Company abbreviation made safe for a document number (no slashes or spaces). */
+function numberPrefix(abbr: string | undefined, fallback: string): string {
+  const clean = (abbr || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  return clean || fallback;
+}
+
 export class MargNumberingService {
+  /**
+   * Next bill number, read like a GST invoice number:
+   *   sales:    {company abbreviation}/{FY}/{serial}     e.g. HGT/26-27/1001
+   *   purchase: {company abbreviation}/PB/{FY}/{serial}  e.g. HGT/PB/26-27/1001
+   * Each serial runs per company, financial year and bill type.
+   */
+  static async getNextBillNumber(
+    conn: Connection,
+    params: {
+      tenantId: string;
+      companyId: string;
+      financialYearId: string;
+      financialYearLabel: string;
+      companyAbbreviation?: string;
+      companyCode?: string;
+      billType: "SALES" | "PURCHASE";
+      session?: ClientSession;
+    }
+  ): Promise<string> {
+    const { num } = await this.nextSequence(conn, { ...params, voucherType: params.billType });
+    const company = numberPrefix(params.companyAbbreviation, numberPrefix(params.companyCode, params.billType === "SALES" ? "SB" : "CO"));
+    const fy = shortFinancialYear(params.financialYearLabel);
+    return params.billType === "SALES" ? `${company}/${fy}/${num}` : `${company}/PB/${fy}/${num}`;
+  }
+
   static async getNextVoucherNumber(
     conn: Connection,
     params: {
@@ -34,6 +71,24 @@ export class MargNumberingService {
       session?: ClientSession;
     }
   ): Promise<string> {
+    const { num, prefix, pad } = await this.nextSequence(conn, params);
+    return `${prefix}-${String(num).padStart(pad, "0")}`;
+  }
+
+  /** Atomically takes the next serial of a sequence (created at startingNumber on first use). */
+  private static async nextSequence(
+    conn: Connection,
+    params: {
+      tenantId: string;
+      companyId: string;
+      financialYearId: string;
+      voucherType: MargVoucherSequenceType;
+      prefix?: string;
+      startingNumber?: number;
+      padding?: number;
+      session?: ClientSession;
+    }
+  ): Promise<{ num: number; prefix: string; pad: number }> {
     const Seq = getMargVoucherSequenceModel(conn);
     const defaultPrefix = params.prefix || DEFAULT_PREFIXES[params.voucherType] || "DOC";
     const startAt = params.startingNumber ?? 1001;
@@ -75,8 +130,6 @@ export class MargNumberingService {
       );
     }
 
-    const prefix = doc?.prefix || defaultPrefix;
-    const pad = doc?.padding || padding;
-    return `${prefix}-${String(num).padStart(pad, "0")}`;
+    return { num, prefix: doc?.prefix || defaultPrefix, pad: doc?.padding || padding };
   }
 }

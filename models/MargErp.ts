@@ -202,6 +202,22 @@ export interface IMargItem {
   maxStock?: number;
   reservedStock?: number;
   isActive?: boolean;
+  /** Marg "Status": discontinued items stay on old bills but are not offered on new ones. */
+  status?: "CONTINUE" | "DISCONTINUE";
+  itemKind?: "GOODS" | "SERVICE";
+  isHidden?: boolean;
+  allowDecimal?: boolean;
+  fastSearch?: string;
+  manufacturer?: string;
+  itemGroup?: string;
+  hsnDescription?: string;
+  taxability?: "TAXABLE" | "EXEMPT" | "NIL_RATED" | "NON_GST";
+  costRate?: number;
+  rateB?: number;
+  rateC?: number;
+  conversionCase?: number;
+  defaultSaleQty?: number;
+  allowNegative?: boolean;
 }
 const MargItemSchema = new Schema<IMargItem>(
   {
@@ -229,6 +245,21 @@ const MargItemSchema = new Schema<IMargItem>(
     maxStock: { type: Number, default: 0 },
     reservedStock: { type: Number, default: 0 },
     isActive: { type: Boolean, default: true },
+    status: { type: String, enum: ["CONTINUE", "DISCONTINUE"], default: "CONTINUE" },
+    itemKind: { type: String, enum: ["GOODS", "SERVICE"], default: "GOODS" },
+    isHidden: { type: Boolean, default: false },
+    allowDecimal: { type: Boolean, default: true },
+    fastSearch: { type: String, default: "", trim: true },
+    manufacturer: { type: String, default: "", trim: true },
+    itemGroup: { type: String, default: "", trim: true },
+    hsnDescription: { type: String, default: "", trim: true },
+    taxability: { type: String, enum: ["TAXABLE", "EXEMPT", "NIL_RATED", "NON_GST"], default: "TAXABLE" },
+    costRate: { type: Number, default: 0 },
+    rateB: { type: Number, default: 0 },
+    rateC: { type: Number, default: 0 },
+    conversionCase: { type: Number, default: 0 },
+    defaultSaleQty: { type: Number, default: 0 },
+    allowNegative: { type: Boolean, default: false },
   },
   { timestamps: true }
 );
@@ -650,8 +681,12 @@ export const getMargCompanyModel = (c: Connection): Model<IMargCompany> => {
 export const getMargCompanyBankAccountModel = (c: Connection): Model<IMargCompanyBankAccount> =>
   (c.models.MargCompanyBankAccount as Model<IMargCompanyBankAccount>) ||
   c.model<IMargCompanyBankAccount>("MargCompanyBankAccount", MargCompanyBankAccountSchema);
-export const getMargItemModel = (c: Connection): Model<IMargItem> =>
-  (c.models.MargItem as Model<IMargItem>) || c.model<IMargItem>("MargItem", MargItemSchema);
+export const getMargItemModel = (c: Connection): Model<IMargItem> => {
+  if (c.models.MargItem && !c.models.MargItem.schema.path("itemKind")) {
+    c.deleteModel("MargItem");
+  }
+  return (c.models.MargItem as Model<IMargItem>) || c.model<IMargItem>("MargItem", MargItemSchema);
+};
 export const getMargLedgerModel = (c: Connection): Model<IMargLedger> => {
   if (c.models.MargLedger && !c.models.MargLedger.schema.path("gstHeading")) {
     c.deleteModel("MargLedger");

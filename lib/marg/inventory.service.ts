@@ -55,7 +55,8 @@ export class MargInventoryService {
     const company = await Company.findOne({ _id: input.companyId, tenantId: input.tenantId }).session(session ?? null).lean();
 
     if (!item) throw new Error("Inventory item not found");
-    const policy = company?.negativeStockPolicy || "BLOCK";
+    // An item marked "Negative: Yes" may go below zero whatever the company policy says.
+    const policy = item.allowNegative ? "ALLOW" : company?.negativeStockPolicy || "BLOCK";
     const valuationMethod = company?.valuationMethod || "FIFO";
     const warehouse = (input.warehouse || item.warehouse || "MAIN").trim();
     const batchNo = (input.batchNo || item.batchNo || "DEFAULT").trim();

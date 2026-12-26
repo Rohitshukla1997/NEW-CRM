@@ -47,10 +47,21 @@ export async function GET(req: NextRequest) {
     const ledger = ledgers.find((l) => String(l._id) === ledgerId) || null;
     const billQ: Record<string, unknown> = { tenantId: guard.user.tenantId, ledgerId };
     if (companyId) billQ.companyId = companyId;
+
+    // Optional period (YYYY-MM-DD, inclusive). Entries before `from` roll into the opening balance.
+    const parseDay = (v: string | null, endOfDay: boolean) => {
+      if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return null;
+      const d = new Date(`${v}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}`);
+      return Number.isNaN(d.getTime()) ? null : d;
+    };
+    const from = parseDay(params.get("from"), false);
+    const to = parseDay(params.get("to"), true);
+
+    // Only documents that actually hit the books: drafts, approved-but-unposted and cancelled ones are left out.
     const [bills, vouchers, returns, vendorExpenses] = await Promise.all([
-      Bill.find(billQ).sort({ billDate: 1 }).lean(),
-      Voucher.find(billQ).sort({ voucherDate: 1 }).lean(),
-      Return.find(billQ).sort({ returnDate: 1 }).lean(),
+      Bill.find({ ...billQ, status: "POSTED" }).sort({ billDate: 1 }).lean(),
+      Voucher.find({ ...billQ, status: { $nin: ["DRAFT", "CANCELLED"] } }).sort({ voucherDate: 1 }).lean(),
+      Return.find({ ...billQ, status: { $ne: "CANCELLED" } }).sort({ returnDate: 1 }).lean(),
       getMargExpenseModel(conn)
         .find({
           tenantId: guard.user.tenantId,
@@ -62,7 +73,7 @@ export async function GET(req: NextRequest) {
         .lean(),
     ]);
 
-    const entries: {
+    type Entry = {
       date: string;
       refNo: string;
       particulars: string;
@@ -72,24 +83,14 @@ export async function GET(req: NextRequest) {
       billTotal?: number;
       paidAmount?: number;
       balanceDue?: number;
-    }[] = [];
-
-    if (ledger && ledger.openingBalance > 0) {
-      entries.push({
-        date: new Date().toISOString(),
-        refNo: "OPENING",
-        particulars: "Opening Balance",
-        type: "OPENING",
-        debit: ledger.openingType === "DR" ? ledger.openingBalance : 0,
-        credit: ledger.openingType === "CR" ? ledger.openingBalance : 0,
-      });
-    }
+    };
+    const all: Entry[] = [];
 
     for (const b of bills) {
-      entries.push({
-        date: String(b.billDate),
+      all.push({
+        date: new Date(b.billDate).toISOString(),
         refNo: b.billNo,
-        particulars: `${b.billType === "SALES" ? "Sales Bill" : "Purchase Bill"} (${b.items.length} items)`,
+        particulars: `${b.billType === "SALES" ? "Sales Bill" : "Purchase Bill"} (${b.items.length} item${b.items.length === 1 ? "" : "s"})`,
         type: b.billType,
         debit: b.billType === "SALES" ? b.grandTotal : 0,
         credit: b.billType === "PURCHASE" ? b.grandTotal : 0,
@@ -98,32 +99,29 @@ export async function GET(req: NextRequest) {
         balanceDue: b.balanceDue,
       });
     }
-
     for (const v of vouchers) {
-      entries.push({
-        date: String(v.voucherDate),
+      all.push({
+        date: new Date(v.voucherDate).toISOString(),
         refNo: v.voucherNo,
-        particulars: `${v.voucherType} via ${v.cashBankName}${v.billNo ? ` (Agst ${v.billNo})` : ""}`,
+        particulars: `${v.voucherType === "RECEIPT" ? "Receipt" : "Payment"} via ${v.cashBankName}${v.billNo ? ` (Agst ${v.billNo})` : ""}`,
         type: v.voucherType,
         debit: v.voucherType === "PAYMENT" ? v.amount : 0,
         credit: v.voucherType === "RECEIPT" ? v.amount : 0,
       });
     }
-
     for (const r of returns) {
-      entries.push({
-        date: String(r.returnDate),
+      all.push({
+        date: new Date(r.returnDate).toISOString(),
         refNo: r.returnNo,
-        particulars: `${r.returnType === "SALES_RETURN" ? "Sales Return (Credit Note)" : "Purchase Return (Debit Note)"}`,
+        particulars: r.returnType === "SALES_RETURN" ? "Sales Return (Credit Note)" : "Purchase Return (Debit Note)",
         type: r.returnType,
         debit: r.returnType === "PURCHASE_RETURN" ? r.totalAmount : 0,
         credit: r.returnType === "SALES_RETURN" ? r.totalAmount : 0,
       });
     }
-
     for (const ex of vendorExpenses) {
-      entries.push({
-        date: String(ex.expenseDate),
+      all.push({
+        date: new Date(ex.expenseDate).toISOString(),
         refNo: ex.expenseNo,
         particulars: `Expense (${ex.categoryName}): ${ex.title}`,
         type: "EXPENSE",
@@ -134,20 +132,35 @@ export async function GET(req: NextRequest) {
         balanceDue: ex.balanceDue,
       });
     }
+    all.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-    entries.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-    const totalDebit = entries.reduce((s, e) => s + e.debit, 0);
-    const totalCredit = entries.reduce((s, e) => s + e.credit, 0);
+    // Signed balances: positive = Dr, negative = Cr.
+    const ledgerOpening = ledger ? (ledger.openingBalance || 0) * (ledger.openingType === "CR" ? -1 : 1) : 0;
+    let openingBalance = ledgerOpening;
+    const entries: Entry[] = [];
+    for (const e of all) {
+      const t = new Date(e.date).getTime();
+      if (from && t < from.getTime()) openingBalance += e.debit - e.credit;
+      else if (!to || t <= to.getTime()) entries.push(e);
+    }
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const totalDebit = round2(entries.reduce((sum, e) => sum + e.debit, 0));
+    const totalCredit = round2(entries.reduce((sum, e) => sum + e.credit, 0));
+    openingBalance = round2(openingBalance);
+    const closingBalance = round2(openingBalance + totalDebit - totalCredit);
 
     return NextResponse.json({
       data: ledgers,
       statement: {
         ledger,
-        bills,
+        from: from ? params.get("from") : null,
+        to: to ? params.get("to") : null,
+        openingBalance,
         entries,
         totalDebit,
         totalCredit,
-        netBalance: totalDebit - totalCredit,
+        closingBalance,
+        netBalance: closingBalance,
       },
     });
   }

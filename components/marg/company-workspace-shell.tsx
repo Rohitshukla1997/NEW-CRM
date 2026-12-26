@@ -27,6 +27,7 @@ import { useSessionKeepAlive } from "@/components/providers/session-user-provide
 type CompanyInfo = {
   _id: string;
   companyCode: string;
+  abbreviation?: string;
   name: string;
   gstin: string;
   financialYear: string;
@@ -93,7 +94,7 @@ export function CompanyWorkspaceShell({ children }: { children: React.ReactNode 
                 {company?.name || "Loading Company..."}
               </div>
               <div className="text-[11px] text-slate-400 truncate">
-                {company ? `${company.companyCode} · FY ${company.financialYear}` : "Marg ERP Workspace"}
+                {company ? `${company.abbreviation || company.companyCode} · FY ${company.financialYear}` : "Marg ERP Workspace"}
               </div>
               {company?.gstin && (
                 <div className="text-[10px] font-mono text-slate-400 truncate">

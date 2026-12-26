@@ -125,11 +125,14 @@ export class MargBillService {
         input.billNo ||
         (input.mode === "DRAFT"
           ? `DRF-${Date.now().toString().slice(-6)}`
-          : await MargNumberingService.getNextVoucherNumber(conn, {
+          : await MargNumberingService.getNextBillNumber(conn, {
               tenantId: input.tenantId,
               companyId: input.companyId,
               financialYearId: String(fy._id),
-              voucherType: input.billType,
+              financialYearLabel: fy.label,
+              companyAbbreviation: company.abbreviation,
+              companyCode: company.companyCode,
+              billType: input.billType,
               session,
             }));
 
@@ -436,11 +439,14 @@ export class MargBillService {
       MargFinancialYearService.assertPeriodOpen(fy);
 
       if (bill.billNo.startsWith("DRF-")) {
-        bill.billNo = await MargNumberingService.getNextVoucherNumber(conn, {
+        bill.billNo = await MargNumberingService.getNextBillNumber(conn, {
           tenantId: params.tenantId,
           companyId: params.companyId,
           financialYearId: String(fy._id),
-          voucherType: bill.billType,
+          financialYearLabel: fy.label,
+          companyAbbreviation: company.abbreviation,
+          companyCode: company.companyCode,
+          billType: bill.billType,
           session,
         });
       }

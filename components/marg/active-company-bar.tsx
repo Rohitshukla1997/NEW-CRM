@@ -15,6 +15,7 @@ export type MargCompanyOption = {
   gstin: string;
   financialYear: string;
   state?: string;
+  structuredAddress?: { state?: string; stateCode?: string };
   address?: string;
   phone?: string;
   email?: string;
@@ -162,7 +163,7 @@ export function ActiveCompanyBar({
           <div className="text-[10px] uppercase tracking-wider text-slate-400">Active Company</div>
           {active ? (
             <div className="font-semibold text-white">
-              {active.name} <span className="text-slate-400 font-normal">({active.companyCode} · FY {active.financialYear})</span>
+              {active.name} <span className="text-slate-400 font-normal">({active.abbreviation || active.companyCode} · FY {active.financialYear})</span>
             </div>
           ) : (
             <div className="text-amber-300">
@@ -190,13 +191,14 @@ export function ActiveCompanyBar({
                 (c) =>
                   !search ||
                   c.name.toLowerCase().includes(search.toLowerCase()) ||
-                  c.companyCode.toLowerCase().includes(search.toLowerCase())
+                  c.companyCode.toLowerCase().includes(search.toLowerCase()) ||
+                  (c.abbreviation || "").toLowerCase().includes(search.toLowerCase())
               )
               .map((c) => ({
                 value: c._id,
-                label: `${c.name} (${c.companyCode})`,
+                label: `${c.name} (${c.abbreviation || c.companyCode})`,
               }))}
-            selectedLabel={active ? `${active.name} (${active.companyCode})` : undefined}
+            selectedLabel={active ? `${active.name} (${active.abbreviation || active.companyCode})` : undefined}
           />
         </div>
       )}

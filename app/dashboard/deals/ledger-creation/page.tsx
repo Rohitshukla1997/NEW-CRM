@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, ArrowDownLeft, ArrowUpRight, FilterX, Lock, Pencil, Plus, Save, Trash2, Users } from "lucide-react";
+import { ArrowLeft, ArrowDownLeft, ArrowUpRight, BookOpen, FilterX, Lock, Pencil, Plus, Save, Trash2, Users } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import type { ColumnDef } from "@tanstack/react-table";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -140,6 +142,18 @@ const STATE_OPTIONS: SearchableOption[] = INDIAN_STATES.map((st) => ({ value: st
 const digitsOnly = (v: string) => v.replace(/\D/g, "");
 
 const stateByCode = (code: string) => INDIAN_STATES.find((s) => s.code === code)?.name || "";
+const normalizeStateName = (raw?: string): string => {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  const lower = s.toLowerCase();
+  const byExact = INDIAN_STATES.find((st) => st.name.toLowerCase() === lower);
+  if (byExact) return byExact.name;
+  const codeMatch = s.match(/^(\d{2})(?:\s*[-:]\s*.*)?$/);
+  if (codeMatch) return stateByCode(codeMatch[1]) || s;
+  const bySubstring = INDIAN_STATES.find((st) => lower.includes(st.name.toLowerCase()));
+  if (bySubstring) return bySubstring.name;
+  return s;
+};
 const sameState = (a?: string, b?: string) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const selectCls =
@@ -157,6 +171,9 @@ function Field({ label, required, className, children }: { label: string; requir
 }
 
 export default function MargLedgerCreationPage() {
+  // Sibling route for the statement page; works under both /company-workspace/[id]/ and /dashboard/deals/.
+  const pathname = usePathname();
+  const statementBase = pathname.replace(/\/ledger-creation\/?$/, "/ledger-listing");
   const [rows, setRows] = useState<Ledger[]>([]);
   const [form, setForm] = useState(EMPTY);
   const [editId, setEditId] = useState<string | null>(null);
@@ -185,8 +202,29 @@ export default function MargLedgerCreationPage() {
 
   const set = <K extends keyof LedgerForm>(key: K, value: LedgerForm[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  // GST heading follows the party's state: same state as the company = Local, else Central.
-  const headingFor = (state: string): GstHeading => (!state || sameState(state, activeCompany?.state) ? "LOCAL" : "CENTRAL");
+  // GST heading follows the party's state vs the company's state (falling back to structuredAddress or GSTIN prefix).
+  const companyState =
+    normalizeStateName(activeCompany?.state) ||
+    normalizeStateName(activeCompany?.structuredAddress?.state) ||
+    (activeCompany?.structuredAddress?.stateCode ? stateByCode(activeCompany.structuredAddress.stateCode) : "") ||
+    (activeCompany?.gstin && activeCompany.gstin.length >= 2 ? stateByCode(activeCompany.gstin.slice(0, 2)) : "");
+  const headingFor = useCallback(
+    (state: string): GstHeading => {
+      const partyState = normalizeStateName(state);
+      if (!partyState || !companyState) return "LOCAL";
+      return sameState(partyState, companyState) ? "LOCAL" : "CENTRAL";
+    },
+    [companyState]
+  );
+
+  // Keep GST heading in sync if activeCompany finishes loading after the user enters a state/GSTIN.
+  useEffect(() => {
+    if (!open || editId) return;
+    const derivedState = GSTIN_REGEX.test(form.gstin) ? stateByCode(form.gstin.slice(0, 2)) || form.state : form.state;
+    if (!derivedState) return;
+    const expected = headingFor(derivedState);
+    setForm((f) => (f.gstHeading === expected || f.gstHeading === "EXPORT" || f.gstHeading === "EXEMPT" ? f : { ...f, gstHeading: expected }));
+  }, [open, editId, companyState, form.state, form.gstin, headingFor]);
 
   const onStateChange = (state: string) => setForm((f) => ({ ...f, state, gstHeading: headingFor(state) }));
   // A valid GSTIN fills state, PAN and marks the party as registered.
@@ -580,6 +618,15 @@ export default function MargLedgerCreationPage() {
       header: () => <div className={headCls}>Actions</div>,
       cell: ({ row: { original: r } }) => (
         <div className="flex items-center justify-center gap-1.5 whitespace-nowrap">
+          <IconTooltip label="View Ledger">
+            <Link
+              href={`${statementBase}?ledgerId=${r._id}`}
+              aria-label={`View ledger of ${r.name}`}
+              className="inline-flex h-7 items-center justify-center rounded-md border border-slate-200 bg-white px-2 text-slate-700 transition-colors hover:bg-slate-50"
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+            </Link>
+          </IconTooltip>
           <IconTooltip label="Edit Ledger">
             <Button variant="outline" size="sm" aria-label="Edit Ledger" className="h-7 px-2" onClick={() => openEdit(r)}>
               <Pencil className="h-3.5 w-3.5" />
@@ -907,7 +954,7 @@ export default function MargLedgerCreationPage() {
                 </div>
                 <p className="text-[11px] text-slate-500">
                   Entering a valid GSTIN fills the state and PAN. GST Heading is set from the party&apos;s state compared with{" "}
-                  {activeCompany?.state ? `the company's state (${activeCompany.state})` : "the company's state"}.
+                  {companyState ? `the company's state (${companyState})` : "the company's state"}.
                 </p>
               </div>
 
